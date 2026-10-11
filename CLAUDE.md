@@ -77,7 +77,7 @@ Hard separation between game logic and everything else:
 - `src/render/`: Canvas 2D drawing and animation. Reads core state, never mutates it.
 - `src/input/`: Pointer Events (mouse + touch through one code path), translated into core actions.
 - `src/audio/`: Web Audio sound effects (place, sort, container full, win, game over).
-- `src/storage/`: `localStorage` persistence (settings, campaign progress).
+- `src/storage/`: `localStorage` persistence (settings, campaign progress and stars).
 - `src/ui/`: plain DOM over the canvas (settings panel).
 
 Only `src/core/` should survive a move to another rendering framework untouched.
@@ -105,7 +105,8 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 - That takes about 30 seconds, so the result is stored in `src/core/campaign.levels.ts`, a **generated file**: run `npm run campaign` to rebuild it after changing a stage, the generator, the rules or the automatic players. A test checks that the stored levels are still winnable and in rising order, and fails when the file is stale.
 - A plain address plays the campaign from the saved progress; `?stage=2&level=3` jumps to a level. Any level or setting in the address (`?seed=`, `?colors=`, ...), or applying the settings panel, means free play. The panel's Campaign section resumes the campaign or restarts it from any stage.
 - The first level of a stage opens on a card with the stage's introduction. Winning moves to the next level; progress is saved in `localStorage`.
-- Not done: varied sizes, belt limit and surprise dump are in no stage yet.
+- **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the careful automatic players win it over 150 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the win screen, and totalled in the settings panel. Free play has no stars.
+- Not done: varied sizes, belt limit and surprise dump are in no stage yet; stars do not gate anything.
 
 ## Layout and input
 

@@ -192,3 +192,16 @@ export function rankByDifficulty<T>(items: T[], levelOf: (item: T) => Level): { 
     .filter(({ rating }) => rating.winnable)
     .sort((a, b) => a.rating.difficulty - b.rating.difficulty);
 }
+
+/**
+ * Fewest picks in which the careful automatic players win the level, over many more games than
+ * a rating plays; null if they never win. Used as the target a player is measured against.
+ */
+export function fewestPicks(level: Level, games = 150): number | null {
+  let fewest: number | null = null;
+  for (let k = 0; k < games; k++) {
+    const result = playout(level, k % 3 === 0 ? 'sensible' : 'greedy', 5000 + k);
+    if (result.won) fewest = Math.min(fewest ?? Infinity, result.picks);
+  }
+  return fewest;
+}

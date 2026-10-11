@@ -118,6 +118,21 @@ export const stages: Stage[] = [
   },
 ];
 
+/** A campaign level: the seed it is generated from, and the number of picks to aim for. */
+export interface CampaignLevel {
+  seed: number;
+  target: number;
+}
+
+/**
+ * Stars earned by winning in that many picks: one for winning, two within one and a half times
+ * the target, three for matching or beating it.
+ */
+export function starsFor(picks: number, target: number): 1 | 2 | 3 {
+  if (picks <= target) return 3;
+  return picks <= Math.ceil(target * 1.5) ? 2 : 1;
+}
+
 /** Levels per stage. */
 export const STAGE_LENGTH = 7;
 /** Seeds tried when choosing the levels of a stage. */

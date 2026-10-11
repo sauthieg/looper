@@ -1,6 +1,6 @@
 import { rate, type Rating } from './core/bot';
-import { stages, type Stage } from './core/campaign';
-import { stageSeeds } from './core/campaign.levels';
+import { STAGE_LENGTH, stages, starsFor, type Stage } from './core/campaign';
+import { stageLevels } from './core/campaign.levels';
 import { canPick, createGame, pick, tick } from './core/game';
 import { generateLevel } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
@@ -69,22 +69,27 @@ let card: { title: string; text: string } | null = null;
 /** Points the game at a campaign level: its stage settings and the seed chosen for it. */
 function aimAtCampaign(stage: number, levelIndex: number): void {
   const s = Math.min(Math.max(stage, 0), stages.length - 1);
-  const seeds = stageSeeds[s] ?? [];
-  const l = Math.min(Math.max(levelIndex, 0), Math.max(seeds.length - 1, 0));
+  const levels = stageLevels[s] ?? [];
+  const l = Math.min(Math.max(levelIndex, 0), Math.max(levels.length - 1, 0));
   const entered = stages[s];
   if (!entered) return;
   campaign = { stage: s, level: l };
   tuning = tuningOfStage(entered, tuning);
-  seed = seeds[l] ?? 1;
+  seed = levels[l]?.seed ?? 1;
   sample = null;
   card = l === 0 ? { title: `Stage ${s + 1}: ${entered.name}`, text: entered.intro } : null;
 }
 
+const save = loadSave();
+const starsKey = (stage: number, levelSeed: number): string => `${stage}:${levelSeed}`;
+/** Stars the player holds on the levels of a stage, as the level list stands today. */
+const stageStars = (stage: number): number =>
+  (stageLevels[stage] ?? []).reduce((sum, entry) => sum + (save.stars[starsKey(stage, entry.seed)] ?? 0), 0);
+
 if (!explicit) {
-  const saved = loadSave();
   const stage = intParam('stage');
   const levelNumber = intParam('level');
-  if (stage === null) aimAtCampaign(saved.stage, saved.level);
+  if (stage === null) aimAtCampaign(save.stage, save.level);
   else aimAtCampaign(stage - 1, (levelNumber ?? 1) - 1);
 }
 
@@ -111,6 +116,9 @@ let state = createGame(level);
 let previousCells = snapshot(state);
 let accumulator = 0;
 
+/** Stars earned on the campaign level just won, against its target; null until then. */
+let result: { stars: number; target: number } | null = null;
+
 /** Picks made since the level started, kept so the position can be shared and replayed. */
 let moves: Move[] = [];
 
@@ -120,6 +128,7 @@ function restart(): void {
   accumulator = 0;
   refused = null;
   moves = [];
+  result = null;
 }
 
 /** Picks through the game and remembers the move; false if the pick is not allowed. */
@@ -155,7 +164,11 @@ function forgetPosition(): void {
 /** Moves to a campaign level, remembers it as the player's progress, and starts it. */
 function playCampaign(stage: number, levelIndex: number): void {
   aimAtCampaign(stage, levelIndex);
-  if (campaign) writeSave(campaign);
+  if (campaign) {
+    save.stage = campaign.stage;
+    save.level = campaign.level;
+    writeSave(save);
+  }
   history.replaceState(null, '', location.pathname);
   for (const key of [...params.keys()]) params.delete(key);
   level = buildLevel();
@@ -166,10 +179,10 @@ function playCampaign(stage: number, levelIndex: number): void {
 /** The campaign level `delta` steps away, running on into the neighboring stages. */
 function campaignStep(from: { stage: number; level: number }, delta: number): { stage: number; level: number } | null {
   const level = from.level + delta;
-  if (level >= 0 && level < (stageSeeds[from.stage] ?? []).length) return { stage: from.stage, level };
+  if (level >= 0 && level < (stageLevels[from.stage] ?? []).length) return { stage: from.stage, level };
   const stage = from.stage + Math.sign(delta);
   if (stage < 0 || stage >= stages.length) return null;
-  return { stage, level: delta > 0 ? 0 : (stageSeeds[stage] ?? []).length - 1 };
+  return { stage, level: delta > 0 ? 0 : (stageLevels[stage] ?? []).length - 1 };
 }
 
 function changeLevel(delta: number): void {
@@ -233,10 +246,12 @@ const panel = createConfigPanel({
     restart();
     return null;
   },
-  stages: stages.map((stage) => stage.name),
+  campaignInfo: () => ({
+    stages: stages.map((stage, i) => `${stage.name} (${stageStars(i)}/${(stageLevels[i] ?? []).length * 3} stars)`),
+    total: `${stages.reduce((sum, _, i) => sum + stageStars(i), 0)} of ${stages.length * STAGE_LENGTH * 3} stars`,
+  }),
   campaign(stage) {
-    const saved = loadSave();
-    if (stage === null) playCampaign(saved.stage, saved.level);
+    if (stage === null) playCampaign(save.stage, save.level);
     else playCampaign(stage, 0);
   },
 });
@@ -298,6 +313,17 @@ function frame(now: number): void {
     }
   }
 
+  // A campaign level just won: count the stars and keep the best ever earned on it.
+  const target = campaign ? stageLevels[campaign.stage]?.[campaign.level]?.target : undefined;
+  if (campaign && target !== undefined && state.status === 'won' && !result) {
+    result = { stars: starsFor(state.picks, target), target };
+    const key = starsKey(campaign.stage, seed);
+    if (result.stars > (save.stars[key] ?? 0)) {
+      save.stars[key] = result.stars;
+      writeSave(save);
+    }
+  }
+
   const layout = computeLayout(viewport, level);
   if (refused && now >= refused.until) refused = null;
   const hover =
@@ -310,7 +336,7 @@ function frame(now: number): void {
   const stage = campaign ? stages[campaign.stage] : undefined;
   const name =
     campaign && stage
-      ? `Stage ${campaign.stage + 1}/${stages.length} · ${stage.name} · Level ${campaign.level + 1}/${(stageSeeds[campaign.stage] ?? []).length}`
+      ? `Stage ${campaign.stage + 1}/${stages.length} · ${stage.name} · Level ${campaign.level + 1}/${(stageLevels[campaign.stage] ?? []).length}`
       : sample !== null && sample < samples().length
         ? `Sample ${sample}`
         : `Seed ${seed}`;
@@ -324,7 +350,8 @@ function frame(now: number): void {
     hoverLegal: !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index),
     time: now,
     card,
-    hud: `${name} · ${difficulty} · Picks ${state.picks} · Belt ${capacity - freeCells(state)}/${capacity}${paused ? ' · Paused' : ''}${speed === 1 ? '' : ` · x${speed.toFixed(2)}`}`,
+    result,
+    hud: `${name} · ${difficulty} · Picks ${state.picks}${target === undefined ? '' : ` (target ${target})`} · Belt ${capacity - freeCells(state)}/${capacity}${paused ? ' · Paused' : ''}${speed === 1 ? '' : ` · x${speed.toFixed(2)}`}`,
   });
   requestAnimationFrame(frame);
 }

@@ -17,8 +17,8 @@ export interface ConfigPanelOptions {
   current(): { tuning: Tuning; seed: number; sample: number | null; position: Position };
   /** Starts a level with these settings; returns a message if they cannot be used. */
   apply(tuning: Tuning, seed: number): string | null;
-  /** Names of the campaign stages, in order. */
-  stages: string[];
+  /** The campaign as it stands: a line per stage, in order, and the player's total. */
+  campaignInfo(): { stages: string[]; total: string };
   /** Plays the campaign: from the first level of a stage, or where the player left it if null. */
   campaign(stage: number | null): void;
 }
@@ -88,13 +88,12 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   // Campaign: resume it, or start again from any stage.
   panel.append(el('h3', '', 'Campaign'));
   const stage = el('select');
-  stage.append(new Option('Continue where I left off', ''));
-  options.stages.forEach((name, i) => stage.append(new Option(`Stage ${i + 1}: ${name}`, String(i))));
   const play = el('button', '', 'Play');
   play.type = 'button';
   const campaignRow = el('div', 'config-share');
   campaignRow.append(stage, play);
-  panel.append(campaignRow, el('h3', '', 'Free play'));
+  const total = el('p', 'config-keys');
+  panel.append(campaignRow, total, el('h3', '', 'Free play'));
   const seed = el('input');
   seed.type = 'number';
   seed.step = '1';
@@ -159,6 +158,10 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     panel.hidden = !open;
     error.textContent = '';
     if (open) {
+      const info = options.campaignInfo();
+      stage.replaceChildren(new Option('Continue where I left off', ''));
+      info.stages.forEach((name, i) => stage.append(new Option(`Stage ${i + 1}: ${name}`, String(i))));
+      total.textContent = info.total;
       const { tuning, seed: current } = options.current();
       fill(tuning);
       seed.value = String(current);

@@ -17,6 +17,8 @@ export interface Scene {
   time: number;
   /** A message shown over the board until the next tap. */
   card: { title: string; text: string } | null;
+  /** Stars earned on the level just won, and the target they were measured against. */
+  result: { stars: number; target: number } | null;
 }
 
 const PALETTE = ['#e5484d', '#3e8ef7', '#46b55a', '#f5c518', '#9b5de5', '#25c2d6', '#e8e4dc', '#ff7ab6'];
@@ -112,7 +114,7 @@ function key(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number
   ctx.lineCap = 'butt';
 }
 
-function star(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number): void {
+function star(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, earned = true): void {
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
     const a = -Math.PI / 2 + (i * Math.PI) / 5;
@@ -120,8 +122,14 @@ function star(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: num
     ctx.lineTo(cx + d * Math.cos(a), cy + d * Math.sin(a));
   }
   ctx.closePath();
-  ctx.fillStyle = TEXT;
-  ctx.fill();
+  if (earned) {
+    ctx.fillStyle = TEXT;
+    ctx.fill();
+  } else {
+    ctx.strokeStyle = NEUTRAL;
+    ctx.lineWidth = Math.max(1.5, radius * 0.12);
+    ctx.stroke();
+  }
 }
 
 function padlock(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string): void {
@@ -421,10 +429,19 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     label(ctx, title, viewport.width / 2, viewport.height / 2, unit / 9, TEXT);
     ctx.font = `${Math.round(unit / 26)}px system-ui, sans-serif`;
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(
-      state.status === 'won' ? 'Tap for the next level' : 'Tap to retry',
-      viewport.width / 2,
-      viewport.height / 2 + unit / 9,
-    );
+    let below = viewport.height / 2 + unit / 9;
+    if (state.status === 'won' && scene.result) {
+      // Three stars, the earned ones filled, then how the picks compare to the target.
+      const radius = unit / 22;
+      for (let i = 0; i < 3; i++) {
+        star(ctx, viewport.width / 2 + (i - 1) * radius * 2.6, below, radius, i < scene.result.stars);
+      }
+      below += radius * 2.4;
+      ctx.fillStyle = TEXT_DIM;
+      ctx.fillText(`${state.picks} picks, target ${scene.result.target}`, viewport.width / 2, below);
+      below += unit / 20;
+    }
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText(state.status === 'won' ? 'Tap for the next level' : 'Tap to retry', viewport.width / 2, below);
   }
 }
