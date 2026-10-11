@@ -1,95 +1,115 @@
-import { isKey, keyOf, type BeltBlock, type Color, type Container, type GameState, type Status } from './types';
+import type { BeltItem, Cargo, Color, Container, GameState, Status } from './types';
 
-/** Blocks already in place in a container that expects a sequence: all of them, or none of the wrong ones. */
-export function followsPattern(container: Container, pattern: Color[]): boolean {
-  return container.blocks.every((color, i) => color === pattern[i]);
+// ---------------------------------------------------------------------------------------------
+// Containers
+// ---------------------------------------------------------------------------------------------
+
+export const isLocked = (container: Container): boolean => container.lock !== null;
+export const isFull = (container: Container): boolean => container.blocks.length >= container.capacity;
+export const hasHiddenBlocks = (container: Container): boolean => container.hidden.some(Boolean);
+
+/** The single color a container is reserved for, if its goal is one color repeated. */
+export function reservedColor(container: Container): Color | null {
+  const [first] = container.goal ?? [];
+  return first !== undefined && container.goal?.every((color) => color === first) ? first : null;
 }
 
 /**
- * Full of a single color (its own color, for a reserved container), or of its whole sequence.
- * A container still holding a block the player has not seen is never complete: it has to be
- * dug down to that block first.
+ * Whether what the container holds can stay where it is: the start of its goal, or, for a free
+ * container, blocks of one color only.
+ */
+export function isOnTrack(container: Container): boolean {
+  const { blocks, goal } = container;
+  return goal ? blocks.every((color, i) => color === goal[i]) : blocks.every((color) => color === blocks[0]);
+}
+
+/**
+ * Full of exactly what it should hold. A container still holding a block the player has not
+ * seen is never complete: it has to be dug down to that block first.
  */
 export function isComplete(container: Container): boolean {
-  if (container.hidden.some(Boolean)) return false;
-  if (container.pattern) {
-    return container.blocks.length === container.capacity && followsPattern(container, container.pattern);
-  }
-  const [first] = container.blocks;
-  return (
-    first !== undefined &&
-    container.blocks.length === container.capacity &&
-    container.blocks.every((color) => color === first) &&
-    (container.color === null || container.color === first)
-  );
+  return isFull(container) && isOnTrack(container) && !hasHiddenBlocks(container);
 }
 
-/** In a winning position: complete, or empty for a container that expects nothing in particular. */
+/** In a winning position: complete, or empty when it has no goal. */
 export function isSettled(container: Container): boolean {
-  if (container.blocks.length > 0) return isComplete(container);
-  return container.color === null && container.pattern === null;
+  return container.blocks.length === 0 ? container.goal === null : isComplete(container);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fill order
+// ---------------------------------------------------------------------------------------------
+
+/** With the fill-order rule, the container to fill now; null when the rule is off or all are filled. */
+export function nextInOrder(state: GameState): Container | null {
+  if (!state.rules.fillOrder) return null;
+  for (const index of state.order) {
+    const container = state.containers[index];
+    if (container && !isComplete(container)) return container;
+  }
+  return null;
 }
 
 /**
- * With the fill-order rule, the color whose reserved container has to be filled next; null once
- * all are. The order only lists colors that have a reserved container.
- */
-export function nextInOrder(state: GameState): Color | null {
-  const done = new Set(
-    state.containers.filter((c) => c.color !== null && isComplete(c)).map((c) => c.color),
-  );
-  return state.order.find((color) => !done.has(color)) ?? null;
-}
-
-/**
- * With the fill-order rule, whether this container is barred from being completed for now:
- * as long as a reserved container is still to be filled, the next one in the order is the only
- * container of any kind that may be completed.
+ * Whether the fill order forbids completing this container for now: while a container of the
+ * order is still to be filled, it is the only one of any kind that may be completed.
  */
 export function completionBarred(state: GameState, container: Container): boolean {
-  if (!state.rules.fillOrder) return false;
-  const turn = nextInOrder(state);
-  return turn !== null && container.color !== turn;
+  const next = nextInOrder(state);
+  return next !== null && next !== container;
 }
 
-/** Whether the container's content lets this block in, regardless of blocks still leaving it. */
-export function matches(state: GameState, container: Container, color: Color): boolean {
-  if (isKey(color)) return container.opensWith === keyOf(color);
-  if (container.opensWith !== null) return false;
-  if (container.blocks.length >= container.capacity) return false;
-  if (container.pattern) {
-    // Only the next color of the sequence, and only on top of a correct start.
-    const next = followsPattern(container, container.pattern) && container.pattern[container.blocks.length] === color;
-    const last = container.blocks.length + 1 === container.capacity && !container.hidden.some(Boolean);
-    return next && !(last && completionBarred(state, container));
-  }
-  if (container.color !== null && container.color !== color) return false;
-  const top = container.blocks.at(-1);
-  if (top !== undefined && top !== color) return false;
+// ---------------------------------------------------------------------------------------------
+// Sorting
+// ---------------------------------------------------------------------------------------------
 
-  // The block that would complete a container has to wait for its turn. With a block still
-  // unseen underneath, the container cannot be completed, so nothing is held back.
-  const completes =
-    container.blocks.length + 1 === container.capacity &&
-    container.blocks.every((b) => b === color) &&
-    !container.hidden.some(Boolean);
-  return !(completes && completionBarred(state, container));
+/**
+ * Whether a block of this color can go on top of what the container holds.
+ * - With a goal: only the next color of the goal, and only on a correct start.
+ * - Free: anything when empty, otherwise the color of its top block.
+ */
+function fits(container: Container, color: Color): boolean {
+  if (isFull(container)) return false;
+  const { blocks, goal } = container;
+  if (goal) return isOnTrack(container) && goal[blocks.length] === color;
+  return blocks.length === 0 || blocks.at(-1) === color;
 }
 
-/** Whether a block passing the container is sorted into it. */
-export function accepts(state: GameState, container: Container, color: Color): boolean {
-  return container.leaving.length === 0 && matches(state, container, color);
+/** Whether one more fitting block would complete the container. */
+function oneFromComplete(container: Container): boolean {
+  return container.blocks.length + 1 === container.capacity && isOnTrack(container) && !hasHiddenBlocks(container);
 }
 
-/** Blocks on the belt or about to enter it. */
-export function circulating(state: GameState): BeltBlock[] {
+/**
+ * Whether the container would take this cargo, leaving aside items still on their way out of it.
+ * - A key is taken by the lock it opens, and by nothing else.
+ * - A locked container takes no block.
+ * - A block must fit on top, and must not complete a container the fill order forbids for now.
+ */
+export function wouldTake(state: GameState, container: Container, cargo: Cargo): boolean {
+  if (cargo.kind === 'key') return container.lock === cargo.key;
+  if (isLocked(container) || !fits(container, cargo.color)) return false;
+  return !(oneFromComplete(container) && completionBarred(state, container));
+}
+
+/** Whether cargo passing the container right now is sorted into it. */
+export function takes(state: GameState, container: Container, cargo: Cargo): boolean {
+  return container.leaving.length === 0 && wouldTake(state, container, cargo);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Belt
+// ---------------------------------------------------------------------------------------------
+
+/** Items on the belt or about to enter it. */
+export function circulating(state: GameState): BeltItem[] {
   return [
-    ...state.belt.filter((cell): cell is BeltBlock => cell !== null),
+    ...state.belt.filter((cell): cell is BeltItem => cell !== null),
     ...state.containers.flatMap((container) => container.leaving),
   ];
 }
 
-/** How many blocks the belt may carry: its cells, or fewer under the belt-limit rule. */
+/** How many items the belt may carry: its cells, or fewer under the belt-limit rule. */
 export function beltCapacity(state: GameState): number {
   const limit = state.rules.beltLimit;
   return limit > 0 ? Math.min(limit, state.belt.length) : state.belt.length;
@@ -100,18 +120,28 @@ export function freeCells(state: GameState): number {
   return beltCapacity(state) - circulating(state).length;
 }
 
+/** Cells a block may travel before the game is lost; 0 for no limit. */
+export function travelLimit(state: GameState): number {
+  return state.rules.maxLaps * state.belt.length;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Outcome
+// ---------------------------------------------------------------------------------------------
+
+export const isLost = (status: Status): boolean => status === 'jammed' || status === 'outOfLaps';
+
+/** Where the game stands, from what is on the board. Running out of laps is final and decided elsewhere. */
 export function evaluateStatus(state: GameState): Status {
-  if (state.expired) return 'lost';
+  if (state.status === 'outOfLaps') return 'outOfLaps';
 
-  const blocks = circulating(state);
-  if (blocks.length === 0 && state.containers.every(isSettled)) return 'won';
+  const items = circulating(state);
+  if (items.length === 0 && state.containers.every(isSettled)) return 'won';
 
-  const pickable = state.containers.some((c) => c.opensWith === null && c.blocks.length > 0);
+  const pickable = state.containers.some((container) => !isLocked(container) && container.blocks.length > 0);
   if (freeCells(state) >= 1 && pickable) return 'playing';
 
   // No pick is possible: the game only goes on if something can still be sorted.
-  const sortable = blocks.some((block) =>
-    state.containers.some((container) => matches(state, container, block.color)),
-  );
-  return sortable ? 'playing' : 'lost';
+  const sortable = items.some((item) => state.containers.some((container) => wouldTake(state, container, item)));
+  return sortable ? 'playing' : 'jammed';
 }

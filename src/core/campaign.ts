@@ -29,7 +29,8 @@ export interface Stage {
 
 /** Whether a generated level actually shows what its stage is about. */
 export function fitsStage(stage: Stage, level: Level): boolean {
-  return level.containers.filter((container) => container.color !== null).length >= stage.minReserved;
+  const reserved = level.containers.filter((c) => c.goal !== null && c.goal.every((color) => color === c.goal?.[0]));
+  return reserved.length >= stage.minReserved;
 }
 
 const shape: GeneratorParams = {
@@ -41,12 +42,12 @@ const shape: GeneratorParams = {
   variedSizes: false,
   sequences: 0,
   keyLocks: 0,
+  hiddenRatio: 0,
 };
 
 const free: Rules = {
   maxLaps: 0,
   beltLimit: 0,
-  hiddenRatio: 0,
   fillOrder: false,
   surpriseEvery: 0,
 };
@@ -82,15 +83,15 @@ export const stages: Stage[] = [
   },
   {
     id: 'hidden',
-    params: shape,
-    rules: { ...free, maxLaps: 4, hiddenRatio: 0.3 },
+    params: { ...shape, hiddenRatio: 0.3 },
+    rules: { ...free, maxLaps: 4 },
     minReserved: 0,
   },
   {
     id: 'noRoom',
     // A single empty container is harsh: more laps and fewer reserved containers than the stages before.
-    params: { ...shape, emptyContainers: 1 },
-    rules: { ...free, maxLaps: 6, hiddenRatio: 0.3 },
+    params: { ...shape, emptyContainers: 1, hiddenRatio: 0.3 },
+    rules: { ...free, maxLaps: 6 },
     minReserved: 1,
   },
   {

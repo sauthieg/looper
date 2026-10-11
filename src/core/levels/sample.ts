@@ -1,16 +1,18 @@
 import type { Color, ContainerSpec, Level, Rules } from '../types';
 
-const box = (cell: number, blocks: Color[], color: Color | null = null): ContainerSpec => ({
-  capacity: 3,
-  color,
-  pattern: null,
+const CAPACITY = 3;
+
+const box = (cell: number, blocks: Color[], reserved: Color | null = null): ContainerSpec => ({
+  capacity: CAPACITY,
   cell,
   blocks,
-  opensWith: null,
-  hidesKey: null,
+  hidden: blocks.map(() => false),
+  goal: reserved === null ? null : new Array<Color>(CAPACITY).fill(reserved),
+  lock: null,
+  key: null,
 });
 
-/** Hand-written levels, reachable from the settings panel or with `?sample=<index>`. */
+/** Hand-written levels, reachable with `?sample=<index>`. */
 export function sampleLevels(rules: Rules): Level[] {
   return [
     // Two colors, one spare container.
@@ -23,6 +25,6 @@ export function sampleLevels(rules: Rules): Level[] {
       containers: [box(1, [1, 0, 2], 0), box(3, [0, 2, 1]), box(5, [2, 1, 0]), box(7, [])],
     },
     // A sorted container whose blocks still have to move to the container reserved for them.
-    { beltSize: 8, rules, order: [0], containers: [box(1, [0, 0, 0]), box(4, [], 0), box(6, [1, 1, 1])] },
+    { beltSize: 8, rules, order: [1], containers: [box(1, [0, 0, 0]), box(4, [], 0), box(6, [1, 1, 1])] },
   ];
 }

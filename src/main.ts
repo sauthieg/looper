@@ -2,9 +2,9 @@ import { rate, type Rating } from './core/bot';
 import { STAGE_LENGTH, stages, starsFor, type Stage } from './core/campaign';
 import { stageLevels } from './core/campaign.levels';
 import { canPick, createGame, pick, tick } from './core/game';
-import { generateLevel, TooManyContainers } from './core/generator';
+import { generateLevel, TooManyContainers, type GeneratorParams } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
-import { beltCapacity, freeCells } from './core/rules';
+import { beltCapacity, freeCells, isLost } from './core/rules';
 import type { GameState, Level, Rules } from './core/types';
 import { t } from './i18n';
 import { attachPointer } from './input/pointer';
@@ -28,13 +28,18 @@ const intParam = (name: string): number | null => {
   return Number.isInteger(value) ? value : null;
 };
 
-const rulesOf = (t: Tuning): Rules => ({
-  maxLaps: t.maxLaps,
-  beltLimit: t.beltLimit,
-  hiddenRatio: t.hiddenBlocks ? t.hiddenRatio : 0,
-  fillOrder: t.fillOrder,
-  surpriseEvery: t.surpriseEvery,
+const rulesOf = (tuning: Tuning): Rules => ({
+  maxLaps: tuning.maxLaps,
+  beltLimit: tuning.beltLimit,
+  fillOrder: tuning.fillOrder,
+  surpriseEvery: tuning.surpriseEvery,
 });
+/** The level shape the settings ask for: the hidden share only counts when hidden blocks are switched on. */
+const shapeOf = (tuning: Tuning): GeneratorParams => ({
+  ...tuning,
+  hiddenRatio: tuning.hiddenBlocks ? tuning.hiddenRatio : 0,
+});
+const generate = (levelSeed: number, tuning: Tuning): Level => generateLevel(levelSeed, shapeOf(tuning), rulesOf(tuning));
 
 // A level is either a hand-written sample (`?sample=`) or generated from a seed (`?seed=`).
 let sample = intParam('sample');
@@ -53,8 +58,8 @@ const tuningOfStage = (stage: Stage, base: Tuning): Tuning => ({
   ...base,
   ...stage.params,
   ...stage.rules,
-  hiddenBlocks: stage.rules.hiddenRatio > 0,
-  hiddenRatio: stage.rules.hiddenRatio || base.hiddenRatio,
+  hiddenBlocks: stage.params.hiddenRatio > 0,
+  hiddenRatio: stage.params.hiddenRatio || base.hiddenRatio,
 });
 
 /**
@@ -97,7 +102,7 @@ if (!explicit) {
 
 const samples = (): Level[] => sampleLevels(rulesOf(tuning));
 const buildLevel = (): Level =>
-  (sample !== null ? samples()[sample] : undefined) ?? generateLevel(seed, tuning, rulesOf(tuning));
+  (sample !== null ? samples()[sample] : undefined) ?? generate(seed, tuning);
 const snapshot = (game: GameState): Map<number, number> => {
   const cells = new Map<number, number>();
   game.belt.forEach((block, cell) => block && cells.set(block.id, cell));
@@ -148,7 +153,7 @@ if (shared) {
   const due = (): void => {
     for (const move of shared.moves) if (move.tick === state.ticks) play(move.container, move.count);
   };
-  while (state.ticks < shared.ticks && !state.expired) {
+  while (state.ticks < shared.ticks && state.status !== 'outOfLaps') {
     due();
     previousCells = snapshot(state);
     tick(state);
@@ -227,7 +232,7 @@ const panel = createConfigPanel({
   apply(next, nextSeed) {
     let generated: Level;
     try {
-      generated = generateLevel(nextSeed, next, rulesOf(next));
+      generated = generate(nextSeed, next);
     } catch (error) {
       if (error instanceof TooManyContainers) return t.tooManyContainers(error.beltSize, error.containers);
       return t.cannotMakeLevel;
@@ -272,7 +277,7 @@ attachPointer(canvas, {
       return;
     }
     if (state.status === 'won') return changeLevel(1);
-    if (state.status === 'lost') return restart();
+    if (isLost(state.status)) return restart();
     const hit = hitContainerBlock(computeLayout(viewport, level), state.containers, point);
     const container = hit && state.containers[hit.container];
     if (hit && container && !play(hit.container, container.blocks.length - hit.index)) {

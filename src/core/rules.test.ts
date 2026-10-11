@@ -1,21 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { createGame } from './game';
-import { accepts, isComplete, isSettled, nextInOrder } from './rules';
-import { noRules } from './testing';
-import { keyColor, type Color, type ContainerSpec, type GameState, type Rules } from './types';
+import { completionBarred, isComplete, isSettled, nextInOrder, reservedColor, takes } from './rules';
+import { box, noRules, reservedFor } from './testing';
+import type { Cargo, Color, ContainerSpec, GameState, Rules } from './types';
 
-const box = (blocks: Color[], over: Partial<ContainerSpec> = {}): ContainerSpec => ({
-  capacity: 3,
-  color: null,
-  cell: 0,
-  blocks,
-  pattern: null,
-  opensWith: null,
-  hidesKey: null,
-  ...over,
-});
+const block = (color: Color): Cargo => ({ kind: 'block', color });
+const key = (number: number): Cargo => ({ kind: 'key', key: number });
 
-const game = (containers: ContainerSpec[], rules: Partial<Rules> = {}, order: Color[] = []): GameState =>
+/** A game holding these containers, placed one after the other along an eight-cell belt. */
+const game = (containers: ContainerSpec[], rules: Partial<Rules> = {}, order: number[] = []): GameState =>
   createGame({
     beltSize: 8,
     rules: { ...noRules, ...rules },
@@ -23,158 +16,163 @@ const game = (containers: ContainerSpec[], rules: Partial<Rules> = {}, order: Co
     containers: containers.map((c, cell) => ({ ...c, cell })),
   });
 
-/** Whether the first container of a one-off game accepts the color. */
-const takes = (spec: ContainerSpec, color: Color): boolean => {
-  const state = game([spec, box([9])]);
+const three = (blocks: Color[], over: Partial<ContainerSpec> = {}): ContainerSpec => box(0, blocks, { capacity: 3, ...over });
+
+/** Whether a lone container takes the cargo. */
+const taken = (spec: ContainerSpec, cargo: Cargo): boolean => {
+  const state = game([spec, three([9])]);
   const [container] = state.containers;
-  return container !== undefined && accepts(state, container, color);
+  return container !== undefined && takes(state, container, cargo);
 };
 
-describe('accepts', () => {
-  it('empty uncolored container accepts any color', () => {
-    expect(takes(box([]), 0)).toBe(true);
-    expect(takes(box([]), 2)).toBe(true);
+describe('a free container', () => {
+  it('takes any color when empty', () => {
+    expect(taken(three([]), block(0))).toBe(true);
+    expect(taken(three([]), block(2))).toBe(true);
   });
 
-  it('non-empty container accepts only the color of its top block', () => {
-    expect(takes(box([1, 2]), 2)).toBe(true);
-    expect(takes(box([1, 2]), 1)).toBe(false);
+  it('takes only the color of its top block otherwise', () => {
+    expect(taken(three([1, 2]), block(2))).toBe(true);
+    expect(taken(three([1, 2]), block(1))).toBe(false);
   });
 
-  it('reserved container accepts only its color', () => {
-    expect(takes(box([], { color: 1 }), 1)).toBe(true);
-    expect(takes(box([], { color: 1 }), 2)).toBe(false);
+  it('takes nothing when full', () => {
+    expect(taken(three([2, 2, 2]), block(2))).toBe(false);
+  });
+});
+
+describe('a container with a goal', () => {
+  const red = reservedFor(1, 3);
+  const sequence = [0, 1, 2];
+
+  it('reserved for a color, takes that color only', () => {
+    expect(taken(three([], { goal: red }), block(1))).toBe(true);
+    expect(taken(three([], { goal: red }), block(2))).toBe(false);
+    expect(taken(three([1], { goal: red }), block(1))).toBe(true);
   });
 
-  it('reserved container refuses its color while another color is on top', () => {
-    expect(takes(box([2], { color: 1 }), 1)).toBe(false);
-    expect(takes(box([2], { color: 1 }), 2)).toBe(false);
-    expect(takes(box([2, 1], { color: 1 }), 1)).toBe(true);
+  it('takes nothing on top of a block that does not belong', () => {
+    expect(taken(three([2], { goal: red }), block(1))).toBe(false);
+    expect(taken(three([2], { goal: red }), block(2))).toBe(false);
+    // Even with its own color on top: the wrong block underneath has to come out first.
+    expect(taken(three([2, 1], { goal: red }), block(1))).toBe(false);
   });
 
-  it('full container accepts nothing', () => {
-    expect(takes(box([2, 2, 2]), 2)).toBe(false);
+  it('with a sequence, takes the next color of the sequence only', () => {
+    expect(taken(three([], { goal: sequence }), block(0))).toBe(true);
+    expect(taken(three([], { goal: sequence }), block(1))).toBe(false);
+    expect(taken(three([0], { goal: sequence }), block(1))).toBe(true);
+    expect(taken(three([0, 2], { goal: sequence }), block(2))).toBe(false);
   });
 
-  it('locked container accepts no block, and no key but its own', () => {
-    expect(takes(box([], { opensWith: 1 }), 1)).toBe(false);
-    expect(takes(box([], { opensWith: 1 }), keyColor(1))).toBe(true);
-    expect(takes(box([], { opensWith: 1 }), keyColor(0))).toBe(false);
+  it('knows the color it is reserved for, if any', () => {
+    const [reserved, mixed, free] = game([three([], { goal: red }), three([], { goal: sequence }), three([])]).containers;
+    expect(reserved && reservedColor(reserved)).toBe(1);
+    expect(mixed && reservedColor(mixed)).toBeNull();
+    expect(free && reservedColor(free)).toBeNull();
+  });
+});
+
+describe('locks and keys', () => {
+  it('a locked container takes no block, and no key but its own', () => {
+    expect(taken(three([], { lock: 1 }), block(1))).toBe(false);
+    expect(taken(three([], { lock: 1 }), key(1))).toBe(true);
+    expect(taken(three([], { lock: 1 }), key(0))).toBe(false);
   });
 
-  it('open container accepts no key', () => {
-    expect(takes(box([]), keyColor(0))).toBe(false);
+  it('an open container takes no key', () => {
+    expect(taken(three([]), key(0))).toBe(false);
+  });
+});
+
+describe('blocks leaving', () => {
+  it('a container takes nothing while items are still on their way out of it', () => {
+    const state = game([three([2]), three([9])]);
+    const [container] = state.containers;
+    container?.leaving.push({ kind: 'block', color: 0, id: 1, travelled: 0 });
+    expect(container && takes(state, container, block(2))).toBe(false);
+  });
+});
+
+describe('complete and settled', () => {
+  const [empty, full, reserved, emptyReserved, partial, mixed, wrong, sequence] = game([
+    three([]),
+    three([1, 1, 1]),
+    three([1, 1, 1], { goal: reservedFor(1, 3) }),
+    three([], { goal: reservedFor(1, 3) }),
+    three([1, 1]),
+    three([1, 2, 1]),
+    three([1, 1, 1], { goal: reservedFor(2, 3) }),
+    three([0, 1, 2], { goal: [0, 1, 2] }),
+  ]).containers;
+
+  it('complete means full of exactly what the container should hold', () => {
+    expect([full, reserved, sequence].map((c) => c && isComplete(c))).toEqual([true, true, true]);
+    expect([empty, partial, mixed, wrong].map((c) => c && isComplete(c))).toEqual([false, false, false, false]);
+  });
+
+  it('is never complete while a block is still unseen', () => {
+    const [container] = game([three([1, 1, 1], { hidden: [true, false, false] })]).containers;
+    expect(container && isComplete(container)).toBe(false);
+  });
+
+  it('settled also allows an empty container without a goal, but not an empty one with a goal', () => {
+    expect(empty && isSettled(empty)).toBe(true);
+    expect(emptyReserved && isSettled(emptyReserved)).toBe(false);
+    expect(partial && isSettled(partial)).toBe(false);
   });
 });
 
 describe('fill order', () => {
   const rules = { fillOrder: true };
+  const blue = reservedFor(1, 3);
+  const red = reservedFor(0, 3);
+
+  it('names the next container to fill, and nothing when the rule is off', () => {
+    const containers = [three([0, 0], { goal: red }), three([1, 1], { goal: blue })];
+    const state = game(containers, rules, [1, 0]);
+    expect(nextInOrder(state)).toBe(state.containers[1]);
+    expect(nextInOrder(game(containers, {}, [1, 0]))).toBeNull();
+  });
+
+  it('moves on once a container is filled', () => {
+    const state = game([three([0, 0], { goal: red }), three([1, 1, 1], { goal: blue })], rules, [1, 0]);
+    expect(nextInOrder(state)).toBe(state.containers[0]);
+  });
 
   it('only holds back the last block: earlier places fill whatever the turn', () => {
-    const state = game([box([0], { color: 0 }), box([0, 0], { color: 0 }), box([1])], rules, [1, 0]);
+    const state = game([three([0], { goal: red }), three([0, 0], { goal: red }), three([1], { goal: blue })], rules, [2, 0]);
     const [started, oneLeft] = state.containers;
-    expect(started && accepts(state, started, 0)).toBe(true);
-    expect(oneLeft && accepts(state, oneLeft, 0)).toBe(false);
+    expect(started && takes(state, started, block(0))).toBe(true);
+    expect(oneLeft && takes(state, oneLeft, block(0))).toBe(false);
   });
 
-  it('names the next reserved container to fill, and holds back the others', () => {
-    const state = game(
-      [box([0, 0], { color: 0 }), box([1, 1], { color: 1 }), box([1], { color: 1 })],
-      rules,
-      [1, 0],
-    );
-    const [zeros, ones] = state.containers;
-    expect(nextInOrder(state)).toBe(1);
-    expect(zeros && accepts(state, zeros, 0)).toBe(false);
-    expect(ones && accepts(state, ones, 1)).toBe(true);
+  it('bars every other completion while a container of the order is still to be filled', () => {
+    const state = game([three([5, 5]), three([2, 3], { goal: [2, 3, 4] }), three([1], { goal: blue })], rules, [2]);
+    const [free, sequence, next] = state.containers;
+    expect(free && completionBarred(state, free)).toBe(true);
+    expect(free && takes(state, free, block(5))).toBe(false);
+    expect(sequence && takes(state, sequence, block(4))).toBe(false);
+    expect(next && completionBarred(state, next)).toBe(false);
   });
 
-  it('lets an ordered color be completed only in its reserved container', () => {
-    const state = game([box([1, 1], { color: 1 }), box([1, 1]), box([0])], rules, [1, 0]);
-    const [reserved, uncolored] = state.containers;
-    expect(reserved && accepts(state, reserved, 1)).toBe(true);
-    expect(uncolored && accepts(state, uncolored, 1)).toBe(false);
+  it('frees everything once the containers of the order are filled', () => {
+    const state = game([three([5, 5]), three([2, 3], { goal: [2, 3, 4] }), three([1, 1, 1], { goal: blue })], rules, [2]);
+    const [free, sequence] = state.containers;
+    expect(free && takes(state, free, block(5))).toBe(true);
+    expect(sequence && takes(state, sequence, block(4))).toBe(true);
   });
 
   it('does not hold back a block that fills a container without completing it', () => {
-    // A foreign block at the bottom: the last place can be taken, the container is just not done.
-    const state = game([box([2, 0]), box([1])], rules, [1, 0]);
+    // A different color at the bottom: the last place can be taken, the container is just not done.
+    const state = game([three([2, 0]), three([1], { goal: blue })], rules, [1]);
     const [mixed] = state.containers;
-    expect(mixed && accepts(state, mixed, 0)).toBe(true);
-  });
-
-  it('bars every other completion while a reserved container is still to be filled', () => {
-    const pattern = [2, 3, 4];
-    const state = game([box([5, 5]), box([2, 3], { pattern }), box([1], { color: 1 })], rules, [1]);
-    const [uncolored, sequence] = state.containers;
-    expect(uncolored && accepts(state, uncolored, 5)).toBe(false);
-    expect(sequence && accepts(state, sequence, 4)).toBe(false);
+    expect(mixed && takes(state, mixed, block(0))).toBe(true);
   });
 
   it('does not hold back the last block over a block the player has not seen', () => {
-    const state = game([box([5, 5]), box([1], { color: 1 })], rules, [1]);
-    const [uncolored] = state.containers;
-    if (uncolored) uncolored.hidden[0] = true;
-    expect(uncolored && accepts(state, uncolored, 5)).toBe(true);
-  });
-
-  it('frees everything once the reserved containers are filled', () => {
-    const pattern = [2, 3, 4];
-    const state = game([box([5, 5]), box([2, 3], { pattern }), box([1, 1, 1], { color: 1 })], rules, [1]);
-    const [uncolored, sequence] = state.containers;
-    expect(uncolored && accepts(state, uncolored, 5)).toBe(true);
-    expect(sequence && accepts(state, sequence, 4)).toBe(true);
-  });
-});
-
-describe('color sequences', () => {
-  const pattern = [0, 1, 2];
-
-  it('takes the next color of the sequence only', () => {
-    expect(takes(box([], { pattern }), 0)).toBe(true);
-    expect(takes(box([], { pattern }), 1)).toBe(false);
-    expect(takes(box([0], { pattern }), 1)).toBe(true);
-    expect(takes(box([0], { pattern }), 0)).toBe(false);
-  });
-
-  it('takes nothing on top of a wrong start', () => {
-    expect(takes(box([1], { pattern }), 1)).toBe(false);
-    expect(takes(box([0, 2], { pattern }), 2)).toBe(false);
-  });
-
-  it('is complete only with the whole sequence, and never settled empty', () => {
-    const [done, mixed, empty] = game([box([0, 1, 2], { pattern }), box([0, 2, 1], { pattern }), box([], { pattern })]).containers;
-    expect(done && isComplete(done)).toBe(true);
-    expect(mixed && isComplete(mixed)).toBe(false);
-    expect(empty && isSettled(empty)).toBe(false);
-  });
-});
-
-describe('isComplete and isSettled', () => {
-  const [empty, full, reserved, emptyReserved, partial, mixed, wrong] = game([
-    box([]),
-    box([1, 1, 1]),
-    box([1, 1, 1], { color: 1 }),
-    box([], { color: 1 }),
-    box([1, 1]),
-    box([1, 2, 1]),
-    box([1, 1, 1], { color: 2 }),
-  ]).containers;
-
-  it('complete means full of one color, the right one if reserved', () => {
-    expect([full, reserved].map((c) => c && isComplete(c))).toEqual([true, true]);
-    expect([empty, partial, mixed, wrong].map((c) => c && isComplete(c))).toEqual([false, false, false, false]);
-  });
-
-  it('is never complete while a block is still unseen', () => {
-    const [container] = game([box([1, 1, 1])]).containers;
-    if (container) container.hidden[0] = true;
-    expect(container && isComplete(container)).toBe(false);
-  });
-
-  it('settled also allows an empty uncolored container, but not an empty reserved one', () => {
-    expect(empty && isSettled(empty)).toBe(true);
-    expect(emptyReserved && isSettled(emptyReserved)).toBe(false);
-    expect(partial && isSettled(partial)).toBe(false);
+    const state = game([three([5, 5], { hidden: [true, false] }), three([1], { goal: blue })], rules, [1]);
+    const [free] = state.containers;
+    expect(free && takes(state, free, block(5))).toBe(true);
   });
 });

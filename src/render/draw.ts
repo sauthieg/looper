@@ -1,13 +1,44 @@
-import { completionBarred, followsPattern, isComplete, nextInOrder } from '../core/rules';
-import { isKey, keyOf, type Color, type GameState } from '../core/types';
+import {
+  completionBarred,
+  hasHiddenBlocks,
+  isComplete,
+  isLocked,
+  isOnTrack,
+  nextInOrder,
+  reservedColor,
+  travelLimit,
+} from '../core/rules';
+import type { BeltItem, Container, GameState } from '../core/types';
 import { t } from '../i18n';
 import type { Viewport } from './canvas';
 import type { BlockHit, Layout } from './layout';
+import {
+  BACKGROUND,
+  block,
+  cargo,
+  colorOf,
+  key,
+  KEY_INK,
+  keyTint,
+  label,
+  mark,
+  NEUTRAL,
+  padlock,
+  square,
+  star,
+  TEXT,
+  TEXT_DIM,
+  TRACK,
+  TRACK_MARK,
+  UNKNOWN,
+  WARNING,
+} from './shapes';
 
+/** Everything one frame shows. */
 export interface Scene {
   state: GameState;
   layout: Layout;
-  /** Belt cell of each block before the last tick, by block id. */
+  /** Belt cell of each item before the last tick, by item id. */
   previousCells: Map<number, number>;
   /** Progress from the last tick to the next one, in [0, 1). */
   alpha: number;
@@ -22,164 +53,36 @@ export interface Scene {
   result: { stars: number; target: number } | null;
 }
 
-const PALETTE = ['#e5484d', '#3e8ef7', '#46b55a', '#f5c518', '#9b5de5', '#25c2d6', '#e8e4dc', '#ff7ab6'];
-const BACKGROUND = '#14161c';
-const TRACK = '#262a35';
-const TRACK_MARK = '#343947';
-const NEUTRAL = '#7a8092';
-const TEXT = '#e8eaf0';
-const TEXT_DIM = '#9aa0b4';
-const WARNING = '#ff5252';
-/** Each key and its lock share a metal. Colors only, no letters or numbers: nothing says which to open first. */
-const KEY_TINTS = ['#ffc83d', '#d5dbe8', '#ff9a62', '#7fe3c4'];
-const KEY_INK = '#2a2010';
-const keyTint = (id: number): string => KEY_TINTS[id % KEY_TINTS.length] ?? '#ffc83d';
-const UNKNOWN = '#3a3f4d';
-const MARK = 'rgba(0, 0, 0, 0.3)';
+type Ctx = CanvasRenderingContext2D;
 
-const colorOf = (color: Color): string => PALETTE[color % PALETTE.length] ?? NEUTRAL;
-
-function square(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number): void {
-  ctx.beginPath();
-  ctx.roundRect(cx - size / 2, cy - size / 2, size, size, size * 0.2);
-}
-
-/** Each color also has its own mark, so blocks can be told apart without relying on hue. */
-function mark(
-  ctx: CanvasRenderingContext2D,
-  color: Color,
-  cx: number,
-  cy: number,
-  size: number,
-  ink = MARK,
-): void {
-  const r = size * 0.23;
-  ctx.fillStyle = ink;
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = size * 0.11;
-  ctx.beginPath();
-  switch (color % PALETTE.length) {
-    case 0:
-      ctx.arc(cx, cy, r, 0, Math.PI * 2);
-      break;
-    case 1:
-      ctx.moveTo(cx, cy - r * 1.1);
-      ctx.lineTo(cx + r * 1.15, cy + r * 0.9);
-      ctx.lineTo(cx - r * 1.15, cy + r * 0.9);
-      break;
-    case 2:
-      ctx.rect(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8);
-      break;
-    case 3:
-      ctx.moveTo(cx, cy - r * 1.25);
-      ctx.lineTo(cx + r * 1.25, cy);
-      ctx.lineTo(cx, cy + r * 1.25);
-      ctx.lineTo(cx - r * 1.25, cy);
-      break;
-    case 4:
-      for (let i = 0; i < 10; i++) {
-        const a = -Math.PI / 2 + (i * Math.PI) / 5;
-        const d = i % 2 === 0 ? r * 1.3 : r * 0.55;
-        ctx.lineTo(cx + d * Math.cos(a), cy + d * Math.sin(a));
-      }
-      break;
-    case 5:
-      ctx.rect(cx - r * 1.15, cy - r * 0.38, r * 2.3, r * 0.76);
-      ctx.rect(cx - r * 0.38, cy - r * 1.15, r * 0.76, r * 2.3);
-      break;
-    case 6:
-      ctx.arc(cx, cy, r * 0.9, 0, Math.PI * 2);
-      ctx.stroke();
-      return;
-    default:
-      ctx.rect(cx - r * 1.15, cy - r * 0.85, r * 2.3, r * 0.6);
-      ctx.rect(cx - r * 1.15, cy + r * 0.25, r * 2.3, r * 0.6);
-  }
-  ctx.fill();
-}
-
-function key(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string): void {
-  ctx.strokeStyle = color;
-  ctx.lineWidth = size * 0.11;
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.arc(cx - size * 0.17, cy, size * 0.13, 0, Math.PI * 2);
-  ctx.moveTo(cx - size * 0.04, cy);
-  ctx.lineTo(cx + size * 0.3, cy);
-  ctx.moveTo(cx + size * 0.16, cy);
-  ctx.lineTo(cx + size * 0.16, cy + size * 0.13);
-  ctx.moveTo(cx + size * 0.28, cy);
-  ctx.lineTo(cx + size * 0.28, cy + size * 0.13);
-  ctx.stroke();
-  ctx.lineCap = 'butt';
-}
-
-function star(ctx: CanvasRenderingContext2D, cx: number, cy: number, radius: number, earned = true): void {
-  ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = -Math.PI / 2 + (i * Math.PI) / 5;
-    const d = i % 2 === 0 ? radius : radius * 0.45;
-    ctx.lineTo(cx + d * Math.cos(a), cy + d * Math.sin(a));
-  }
-  ctx.closePath();
-  if (earned) {
-    ctx.fillStyle = TEXT;
-    ctx.fill();
-  } else {
-    ctx.strokeStyle = NEUTRAL;
-    ctx.lineWidth = Math.max(1.5, radius * 0.12);
-    ctx.stroke();
-  }
-}
-
-function padlock(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: string): void {
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = size * 0.08;
-  ctx.beginPath();
-  ctx.arc(cx, cy - size * 0.06, size * 0.14, Math.PI, 0);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.roundRect(cx - size * 0.22, cy - size * 0.06, size * 0.44, size * 0.32, size * 0.06);
-  ctx.fill();
-}
-
-function block(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: Color): void {
-  square(ctx, cx, cy, size);
-  if (isKey(color)) {
-    // A key travels as a block in its metal, so it stands out on the dark belt.
-    ctx.fillStyle = keyTint(keyOf(color));
-    ctx.fill();
-    key(ctx, cx, cy, size * 0.9, KEY_INK);
-    return;
-  }
-  ctx.fillStyle = colorOf(color);
-  ctx.fill();
-  mark(ctx, color, cx, cy, size);
-}
-
-function label(ctx: CanvasRenderingContext2D, text: string, cx: number, cy: number, px: number, color: string): void {
-  ctx.fillStyle = color;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 ${Math.round(px)}px system-ui, sans-serif`;
-  ctx.fillText(text, cx, cy);
-}
-
-export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: Scene): void {
-  const { state, layout } = scene;
-  const { blockSize, slotSize, loop } = layout;
-
+export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
   ctx.globalAlpha = 1;
   ctx.fillStyle = BACKGROUND;
   ctx.fillRect(0, 0, viewport.width, viewport.height);
 
-  // Belt track and cell marks.
+  drawBelt(ctx, scene);
+  const next = nextInOrder(scene.state);
+  scene.state.containers.forEach((container, index) => drawContainer(ctx, scene, container, index, container === next));
+  scene.state.belt.forEach((item, cell) => item && drawBeltItem(ctx, scene, item, cell));
+  drawHud(ctx, scene);
+
+  if (scene.card) drawCard(ctx, viewport, scene.card);
+  else if (scene.state.status !== 'playing') drawOutcome(ctx, viewport, scene);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Belt
+// ---------------------------------------------------------------------------------------------
+
+/** The track and a dot per cell. */
+function drawBelt(ctx: Ctx, { state, layout }: Scene): void {
+  const { loop, blockSize } = layout;
   ctx.beginPath();
   ctx.roundRect(loop.x, loop.y, loop.w, loop.h, loop.r);
   ctx.strokeStyle = TRACK;
   ctx.lineWidth = blockSize * 1.3;
   ctx.stroke();
+
   ctx.fillStyle = TRACK_MARK;
   for (let cell = 0; cell < state.belt.length; cell++) {
     const p = layout.beltPoint(cell);
@@ -187,258 +90,283 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     ctx.arc(p.x, p.y, blockSize * 0.08, 0, Math.PI * 2);
     ctx.fill();
   }
+}
 
-  const turn = state.rules.fillOrder ? nextInOrder(state) : null;
+/** An item on the belt, drawn between where it was before the last tick and where it is now. */
+function drawBeltItem(ctx: Ctx, scene: Scene, item: BeltItem, cell: number): void {
+  const { state, layout } = scene;
+  const previous = scene.previousCells.get(item.id);
+  let { x, y } = layout.beltPoint(previous === undefined || previous === cell ? cell : previous + scene.alpha);
 
-  // Fill order: the one container to fill now, the reserved container of the next color in the
-  // order, even if it is locked. It keeps its mark until it is filled.
-  const homes = new Set(turn === null ? [] : state.containers.filter((c) => c.color === turn && !isComplete(c)));
+  const origin = previous === undefined && state.containers.find((container) => container.cell === cell);
+  if (origin) {
+    // Just picked: slide in from the container it came from.
+    const from = layout.containerBlock(origin, origin.capacity - 1);
+    x = from.x + (x - from.x) * scene.alpha;
+    y = from.y + (y - from.y) * scene.alpha;
+  }
+  const size = layout.blockSize * 0.9;
+  cargo(ctx, x, y, size, item);
 
-  state.containers.forEach((container, c) => {
-    // The container to fill now sits on a pulsing band, under a star.
-    if (turn !== null && homes.has(container)) {
-      const from = layout.containerBlock(container, 0);
-      const to = layout.containerBlock(container, container.capacity - 1);
-      const pulse = 0.5 + 0.5 * Math.sin(scene.time / 260);
-      ctx.globalAlpha = 0.3 + 0.35 * pulse;
-      ctx.strokeStyle = colorOf(turn);
-      ctx.lineCap = 'round';
-      ctx.lineWidth = slotSize * (1.3 + 0.12 * pulse);
-      ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.stroke();
-      ctx.lineCap = 'butt';
+  const limit = travelLimit(state);
+  if (limit > 0 && item.kind === 'block') {
+    drawLapsLeft(ctx, x, y, size, Math.max(Math.ceil((limit - item.travelled) / state.belt.length), 0));
+  }
+}
+
+/** Laps left before a block loses the game, in a corner badge; the last lap stands out. */
+function drawLapsLeft(ctx: Ctx, x: number, y: number, size: number, laps: number): void {
+  const last = laps <= 1;
+  if (last) {
+    square(ctx, x, y, size);
+    ctx.strokeStyle = TEXT;
+    ctx.lineWidth = Math.max(2, size * 0.09);
+    ctx.stroke();
+  }
+  const bx = x + size * 0.32;
+  const by = y - size * 0.32;
+  ctx.beginPath();
+  ctx.arc(bx, by, size * 0.21, 0, Math.PI * 2);
+  ctx.fillStyle = last ? WARNING : BACKGROUND;
+  ctx.fill();
+  label(ctx, String(laps), bx, by + size * 0.01, size * 0.27, TEXT);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Containers
+// ---------------------------------------------------------------------------------------------
+
+function drawContainer(ctx: Ctx, scene: Scene, container: Container, index: number, isNext: boolean): void {
+  if (isNext) drawFillNow(ctx, scene, container);
+  for (let place = 0; place < container.capacity; place++) drawPlace(ctx, scene, container, index, place);
+  if (completionBarred(scene.state, container)) drawNoEntry(ctx, scene, container);
+  if (isLocked(container)) drawPadlock(ctx, scene, container);
+  if (container.key !== null) drawHiddenKey(ctx, scene, container);
+  drawLeaving(ctx, scene, container);
+}
+
+/** Fill order: the container to fill now sits on a pulsing band, under a star, until it is filled. */
+function drawFillNow(ctx: Ctx, { layout, time }: Scene, container: Container): void {
+  const { slotSize } = layout;
+  const from = layout.containerBlock(container, 0);
+  const to = layout.containerBlock(container, container.capacity - 1);
+  const pulse = 0.5 + 0.5 * Math.sin(time / 260);
+  ctx.globalAlpha = 0.3 + 0.35 * pulse;
+  ctx.strokeStyle = colorOf(container.goal?.[0] ?? 0);
+  ctx.lineCap = 'round';
+  ctx.lineWidth = slotSize * (1.3 + 0.12 * pulse);
+  ctx.beginPath();
+  ctx.moveTo(from.x, from.y);
+  ctx.lineTo(to.x, to.y);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+  ctx.globalAlpha = 1;
+
+  // Past the outer end, and past the key badge if there is one.
+  const at = layout.containerBlock(container, container.key !== null ? -1.8 : -0.85);
+  star(ctx, at.x, at.y, slotSize * (0.4 + 0.05 * pulse));
+}
+
+/**
+ * One place of a container: the block in it, or an empty outline. A place with a goal is
+ * outlined in the color it expects, whatever sits there.
+ */
+function drawPlace(ctx: Ctx, scene: Scene, container: Container, index: number, place: number): void {
+  const { slotSize } = scene.layout;
+  const p = scene.layout.containerBlock(container, place);
+  const color = container.blocks[place];
+  const expected = container.goal?.[place];
+  const tint = expected === undefined ? NEUTRAL : colorOf(expected);
+  const outline = Math.max(1.5, slotSize * 0.06);
+
+  if (color === undefined) {
+    square(ctx, p.x, p.y, slotSize * 0.92);
+    if (expected !== undefined) {
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = tint;
+      ctx.fill();
+      if (reservedColor(container) === null) {
+        // A sequence also shows the expected mark, since hue alone is not enough.
+        ctx.globalAlpha = 0.55;
+        mark(ctx, expected, p.x, p.y, slotSize * 0.92, tint);
+        square(ctx, p.x, p.y, slotSize * 0.92);
+      }
       ctx.globalAlpha = 1;
-
-      // Past the outer end, and past the key badge if there is one.
-      const at = layout.containerBlock(container, container.hidesKey !== null ? -1.8 : -0.85);
-      star(ctx, at.x, at.y, slotSize * (0.4 + 0.05 * pulse));
     }
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = outline;
+    ctx.stroke();
+    return;
+  }
 
-    const outline = Math.max(1.5, slotSize * 0.06);
+  const size = slotSize * (expected === undefined ? 0.92 : 0.82);
+  if (container.hidden[place]) {
+    square(ctx, p.x, p.y, size);
+    ctx.fillStyle = UNKNOWN;
+    ctx.fill();
+    label(ctx, '?', p.x, p.y, slotSize * 0.5, TEXT_DIM);
+  } else {
+    block(ctx, p.x, p.y, size, color);
+  }
+  if (expected !== undefined) {
+    square(ctx, p.x, p.y, slotSize * 0.96);
+    ctx.strokeStyle = tint;
+    ctx.lineWidth = outline;
+    ctx.stroke();
+  }
 
-    for (let index = 0; index < container.capacity; index++) {
-      const p = layout.containerBlock(container, index);
-      const color = container.blocks[index];
-      // What this place is meant to hold: its color in the sequence, or the container's own color.
-      const expected = container.pattern?.[index] ?? container.color;
-      const reserved = expected !== null;
-      const tint = expected === null ? NEUTRAL : colorOf(expected);
-      if (color === undefined) {
-        // Empty place: tinted if reserved, dashed while the container is locked.
-        square(ctx, p.x, p.y, slotSize * 0.92);
-        if (expected !== null) {
-          ctx.globalAlpha = 0.18;
-          ctx.fillStyle = tint;
-          ctx.fill();
-          if (container.pattern) {
-            // A sequence also shows the expected mark, since hue alone is not enough.
-            ctx.globalAlpha = 0.55;
-            mark(ctx, expected, p.x, p.y, slotSize * 0.92, tint);
-            square(ctx, p.x, p.y, slotSize * 0.92);
-          }
-          ctx.globalAlpha = 1;
-        }
-        ctx.setLineDash(container.opensWith !== null ? [slotSize * 0.14, slotSize * 0.12] : []);
-        ctx.strokeStyle = tint;
-        ctx.lineWidth = outline;
-        ctx.stroke();
-        ctx.setLineDash([]);
-        continue;
-      }
+  const { hover } = scene;
+  if (hover && hover.container === index && place >= hover.index) {
+    // The blocks a tap would pick, in red if that pick is not allowed.
+    square(ctx, p.x, p.y, slotSize * 0.92);
+    ctx.strokeStyle = scene.hoverLegal ? TEXT : WARNING;
+    ctx.lineWidth = Math.max(2, slotSize * 0.08);
+    ctx.stroke();
+  }
+}
 
-      const size = slotSize * (reserved ? 0.82 : 0.92);
-      if (container.hidden[index]) {
-        square(ctx, p.x, p.y, size);
-        ctx.fillStyle = UNKNOWN;
-        ctx.fill();
-        label(ctx, '?', p.x, p.y, slotSize * 0.5, TEXT_DIM);
-      } else {
-        block(ctx, p.x, p.y, size, color);
-      }
-      if (reserved) {
-        // Keep the reserved color visible around whatever currently sits there.
-        square(ctx, p.x, p.y, slotSize * 0.96);
-        ctx.strokeStyle = tint;
-        ctx.lineWidth = outline;
-        ctx.stroke();
-      }
-      if (scene.hover && scene.hover.container === c && index >= scene.hover.index) {
-        square(ctx, p.x, p.y, slotSize * 0.92);
-        ctx.strokeStyle = scene.hoverLegal ? TEXT : WARNING;
-        ctx.lineWidth = Math.max(2, slotSize * 0.08);
-        ctx.stroke();
-      }
-    }
+/**
+ * Fill order: one place left, but this container may not be completed for now. A no-entry sign
+ * in that place says why its last block keeps riding past. Never shown when it would give away
+ * blocks the player cannot see.
+ */
+function drawNoEntry(ctx: Ctx, { layout }: Scene, container: Container): void {
+  const oneLeft = container.blocks.length + 1 === container.capacity;
+  const started = container.goal !== null || container.blocks.length > 0;
+  if (!oneLeft || !started || !isOnTrack(container) || isLocked(container) || hasHiddenBlocks(container)) return;
 
-    // Fill order: one place left, but this container may not be completed for now. A no-entry
-    // sign in that place says why the last block keeps riding past. Never shown when it would
-    // give away blocks the player cannot see.
-    const oneLeft = container.blocks.length + 1 === container.capacity;
-    const single = container.color ?? container.blocks[0] ?? null;
-    const ready = container.pattern
-      ? followsPattern(container, container.pattern)
-      : single !== null && container.blocks.every((b) => b === single);
-    const visible = container.opensWith === null && !container.hidden.some(Boolean);
-    if (oneLeft && ready && visible && completionBarred(state, container)) {
-      const p = layout.containerBlock(container, container.blocks.length);
-      const r = slotSize * 0.27;
-      ctx.strokeStyle = WARNING;
-      ctx.lineWidth = Math.max(2.5, slotSize * 0.09);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
-      ctx.moveTo(p.x - r * 0.7, p.y - r * 0.7);
-      ctx.lineTo(p.x + r * 0.7, p.y + r * 0.7);
-      ctx.stroke();
-    }
+  const p = layout.containerBlock(container, container.blocks.length);
+  const r = layout.slotSize * 0.27;
+  ctx.strokeStyle = WARNING;
+  ctx.lineWidth = Math.max(2.5, layout.slotSize * 0.09);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+  ctx.moveTo(p.x - r * 0.7, p.y - r * 0.7);
+  ctx.lineTo(p.x + r * 0.7, p.y + r * 0.7);
+  ctx.stroke();
+}
 
-    if (container.opensWith !== null) {
-      // A padlock on the belt end, in its key's metal.
-      const p = layout.containerBlock(container, container.capacity - 1);
-      const tint = keyTint(container.opensWith);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, slotSize * 0.5, 0, Math.PI * 2);
-      ctx.fillStyle = BACKGROUND;
-      ctx.fill();
-      ctx.strokeStyle = tint;
-      ctx.lineWidth = outline;
-      ctx.stroke();
-      padlock(ctx, p.x, p.y - slotSize * 0.04, slotSize * 1.1, tint);
-    }
-    if (container.hidesKey !== null) {
-      // The key waits under the bottom block: a badge past the outer end of the container.
-      const p = layout.containerBlock(container, -0.85);
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, slotSize * 0.44, 0, Math.PI * 2);
-      ctx.fillStyle = keyTint(container.hidesKey);
-      ctx.fill();
-      key(ctx, p.x, p.y, slotSize * 0.72, KEY_INK);
-    }
+/** A padlock on the belt end of a locked container, in its key's metal. */
+function drawPadlock(ctx: Ctx, { layout }: Scene, container: Container): void {
+  const { slotSize } = layout;
+  const p = layout.containerBlock(container, container.capacity - 1);
+  const tint = keyTint(container.lock ?? 0);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, slotSize * 0.5, 0, Math.PI * 2);
+  ctx.fillStyle = BACKGROUND;
+  ctx.fill();
+  ctx.strokeStyle = tint;
+  ctx.lineWidth = Math.max(1.5, slotSize * 0.06);
+  ctx.stroke();
+  padlock(ctx, p.x, p.y - slotSize * 0.04, slotSize * 1.1, tint);
+}
 
-    // Blocks on their way out keep their place, shrunk, until the belt takes them.
-    const queued = container.leaving.length;
-    container.leaving.forEach((leaving, k) => {
-      const p = layout.containerBlock(container, container.blocks.length + queued - 1 - k);
-      block(ctx, p.x, p.y, slotSize * 0.6, leaving.color);
-    });
+/** The key waiting under the bottom block: a badge past the outer end of the container. */
+function drawHiddenKey(ctx: Ctx, { layout }: Scene, container: Container): void {
+  const p = layout.containerBlock(container, -0.85);
+  ctx.beginPath();
+  ctx.arc(p.x, p.y, layout.slotSize * 0.44, 0, Math.PI * 2);
+  ctx.fillStyle = keyTint(container.key ?? 0);
+  ctx.fill();
+  key(ctx, p.x, p.y, layout.slotSize * 0.72, KEY_INK);
+}
+
+/** Items on their way out keep their place, shrunk, until the belt takes them. */
+function drawLeaving(ctx: Ctx, { layout }: Scene, container: Container): void {
+  const queued = container.leaving.length;
+  container.leaving.forEach((item, k) => {
+    const p = layout.containerBlock(container, container.blocks.length + queued - 1 - k);
+    cargo(ctx, p.x, p.y, layout.slotSize * 0.6, item);
   });
+}
 
-  // Blocks on the belt, interpolated from where they were before the last tick.
-  state.belt.forEach((beltBlock, cell) => {
-    if (!beltBlock) return;
-    const previous = scene.previousCells.get(beltBlock.id);
-    let { x, y } = layout.beltPoint(previous === undefined || previous === cell ? cell : previous + scene.alpha);
-    const origin = previous === undefined && state.containers.find((container) => container.cell === cell);
-    if (origin) {
-      // Just picked: slide in from the container it came from.
-      const from = layout.containerBlock(origin, origin.capacity - 1);
-      x = from.x + (x - from.x) * scene.alpha;
-      y = from.y + (y - from.y) * scene.alpha;
-    }
-    const size = blockSize * 0.9;
-    block(ctx, x, y, size, beltBlock.color);
+// ---------------------------------------------------------------------------------------------
+// Texts over the board
+// ---------------------------------------------------------------------------------------------
 
-    if (state.travelLimit > 0 && !isKey(beltBlock.color)) {
-      // Laps left before this block loses the game, in a corner badge; the last lap stands out.
-      const lapsLeft = Math.max(Math.ceil((state.travelLimit - beltBlock.travelled) / state.belt.length), 0);
-      const last = lapsLeft <= 1;
-      if (last) {
-        square(ctx, x, y, size);
-        ctx.strokeStyle = TEXT;
-        ctx.lineWidth = Math.max(2, blockSize * 0.08);
-        ctx.stroke();
-      }
-      const bx = x + size * 0.32;
-      const by = y - size * 0.32;
-      ctx.beginPath();
-      ctx.arc(bx, by, size * 0.21, 0, Math.PI * 2);
-      ctx.fillStyle = last ? WARNING : BACKGROUND;
-      ctx.fill();
-      label(ctx, String(lapsLeft), bx, by + size * 0.01, size * 0.27, TEXT);
-    }
-  });
-
+/** The status line, and under it the fill order when that rule is on. */
+function drawHud(ctx: Ctx, { state, hud }: Scene): void {
   ctx.textBaseline = 'middle';
   ctx.font = '14px system-ui, sans-serif';
   ctx.fillStyle = TEXT_DIM;
   ctx.textAlign = 'left';
-  ctx.fillText(scene.hud, 12, 16);
+  ctx.fillText(hud, 12, 16);
+  if (!state.rules.fillOrder) return;
 
-  if (state.rules.fillOrder) {
-    // Colors in the order they must be completed: done ones fade, the next one is outlined.
-    const chip = 20;
-    const gap = 8;
-    const next = nextInOrder(state);
-    const done = new Set(state.containers.filter(isComplete).map((container) => container.blocks[0]));
-    ctx.fillText(t.fillOrder, 12, 43);
-    const start = 12 + ctx.measureText(t.fillOrder).width + 12 + chip / 2;
-    state.order.forEach((color, i) => {
-      const cx = start + i * (chip + gap);
-      ctx.globalAlpha = done.has(color) ? 0.3 : 1;
-      block(ctx, cx, 43, chip, color);
-      ctx.globalAlpha = 1;
-      if (color === next) {
-        square(ctx, cx, 43, chip + 5);
-        ctx.strokeStyle = TEXT;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-    });
-  }
-
-  if (scene.card) {
-    // A message card: title, then the text wrapped to a comfortable width.
-    const unit = Math.min(viewport.width, viewport.height);
-    const size = Math.max(Math.round(unit / 30), 15);
-    const width = Math.min(viewport.width - 48, size * 26);
-    ctx.fillStyle = 'rgba(10, 11, 15, 0.82)';
-    ctx.fillRect(0, 0, viewport.width, viewport.height);
-    ctx.font = `${size}px system-ui, sans-serif`;
-    const lines: string[] = [];
-    let line = '';
-    for (const word of scene.card.text.split(' ')) {
-      const longer = line ? `${line} ${word}` : word;
-      if (line && ctx.measureText(longer).width > width) {
-        lines.push(line);
-        line = word;
-      } else {
-        line = longer;
-      }
+  // The containers to fill, in order, shown by their color: filled ones fade, the next is outlined.
+  const chip = 20;
+  const gap = 8;
+  const next = nextInOrder(state);
+  ctx.fillText(t.fillOrder, 12, 43);
+  const start = 12 + ctx.measureText(t.fillOrder).width + 12 + chip / 2;
+  state.order.forEach((index, i) => {
+    const container = state.containers[index];
+    const color = container?.goal?.[0];
+    if (!container || color === undefined) return;
+    const cx = start + i * (chip + gap);
+    ctx.globalAlpha = isComplete(container) ? 0.3 : 1;
+    block(ctx, cx, 43, chip, color);
+    ctx.globalAlpha = 1;
+    if (container === next) {
+      square(ctx, cx, 43, chip + 5);
+      ctx.strokeStyle = TEXT;
+      ctx.lineWidth = 2;
+      ctx.stroke();
     }
-    lines.push(line);
+  });
+}
 
-    const top = viewport.height / 2 - (lines.length * size * 1.4) / 2;
-    label(ctx, scene.card.title, viewport.width / 2, top - size * 2.2, size * 1.7, TEXT);
-    ctx.font = `${size}px system-ui, sans-serif`;
-    ctx.fillStyle = TEXT;
-    lines.forEach((text, i) => ctx.fillText(text, viewport.width / 2, top + i * size * 1.4));
-    ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(t.tapToContinue, viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
-    return;
-  }
+/** A message card: title, then the text wrapped to a comfortable width. */
+function drawCard(ctx: Ctx, viewport: Viewport, card: { title: string; text: string }): void {
+  const unit = Math.min(viewport.width, viewport.height);
+  const size = Math.max(Math.round(unit / 30), 15);
+  const width = Math.min(viewport.width - 48, size * 26);
+  ctx.fillStyle = 'rgba(10, 11, 15, 0.82)';
+  ctx.fillRect(0, 0, viewport.width, viewport.height);
 
-  if (state.status !== 'playing') {
-    const unit = Math.min(viewport.width, viewport.height);
-    ctx.fillStyle = 'rgba(10, 11, 15, 0.65)';
-    ctx.fillRect(0, 0, viewport.width, viewport.height);
-    const title = state.status === 'won' ? t.won : state.expired ? t.tooManyLaps : t.jammed;
-    label(ctx, title, viewport.width / 2, viewport.height / 2, unit / 9, TEXT);
-    ctx.font = `${Math.round(unit / 26)}px system-ui, sans-serif`;
-    ctx.fillStyle = TEXT_DIM;
-    let below = viewport.height / 2 + unit / 9;
-    if (state.status === 'won' && scene.result) {
-      // Three stars, the earned ones filled, then how the picks compare to the target.
-      const radius = unit / 22;
-      for (let i = 0; i < 3; i++) {
-        star(ctx, viewport.width / 2 + (i - 1) * radius * 2.6, below, radius, i < scene.result.stars);
-      }
-      below += radius * 2.4;
-      ctx.fillStyle = TEXT_DIM;
-      ctx.fillText(t.result(state.picks, scene.result.target), viewport.width / 2, below);
-      below += unit / 20;
+  ctx.font = `${size}px system-ui, sans-serif`;
+  const lines: string[] = [];
+  let line = '';
+  for (const word of card.text.split(' ')) {
+    const longer = line ? `${line} ${word}` : word;
+    if (line && ctx.measureText(longer).width > width) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = longer;
     }
-    ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(state.status === 'won' ? t.tapNext : t.tapRetry, viewport.width / 2, below);
   }
+  lines.push(line);
+
+  const top = viewport.height / 2 - (lines.length * size * 1.4) / 2;
+  label(ctx, card.title, viewport.width / 2, top - size * 2.2, size * 1.7, TEXT);
+  ctx.font = `${size}px system-ui, sans-serif`;
+  ctx.fillStyle = TEXT;
+  lines.forEach((text, i) => ctx.fillText(text, viewport.width / 2, top + i * size * 1.4));
+  ctx.fillStyle = TEXT_DIM;
+  ctx.fillText(t.tapToContinue, viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
+}
+
+/** The end of a game: won or lost, the stars if any, and what a tap does next. */
+function drawOutcome(ctx: Ctx, viewport: Viewport, { state, result }: Scene): void {
+  const unit = Math.min(viewport.width, viewport.height);
+  const won = state.status === 'won';
+  ctx.fillStyle = 'rgba(10, 11, 15, 0.65)';
+  ctx.fillRect(0, 0, viewport.width, viewport.height);
+  const title = won ? t.won : state.status === 'outOfLaps' ? t.tooManyLaps : t.jammed;
+  label(ctx, title, viewport.width / 2, viewport.height / 2, unit / 9, TEXT);
+  ctx.font = `${Math.round(unit / 26)}px system-ui, sans-serif`;
+
+  let below = viewport.height / 2 + unit / 9;
+  if (won && result) {
+    // Three stars, the earned ones filled, then how the picks compare to the target.
+    const radius = unit / 22;
+    for (let i = 0; i < 3; i++) star(ctx, viewport.width / 2 + (i - 1) * radius * 2.6, below, radius, i < result.stars);
+    below += radius * 2.4;
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText(t.result(state.picks, result.target), viewport.width / 2, below);
+    below += unit / 20;
+  }
+  ctx.fillStyle = TEXT_DIM;
+  ctx.fillText(won ? t.tapNext : t.tapRetry, viewport.width / 2, below);
 }

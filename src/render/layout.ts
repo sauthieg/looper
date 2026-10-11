@@ -89,7 +89,7 @@ export function computeLayout(viewport: Viewport, level: Level): Layout {
   // size follows from the loop perimeter: solve both at once.
   const maxCapacity = Math.max(1, ...level.containers.map((c) => c.capacity));
   // Key badges and the fill-order star sit past the outer end of a container.
-  const marked = level.rules.fillOrder || level.containers.some((c) => c.hidesKey !== null);
+  const marked = level.rules.fillOrder || level.containers.some((c) => c.key !== null);
   const depth = CONTAINER_GAP + SLOT_RATIO * (maxCapacity + (marked ? 1.3 : 0));
   const innerW = Math.max(viewport.width - 2 * pad, 1);
   const innerH = Math.max(areaH - 2 * pad, 1);

@@ -1,6 +1,6 @@
 import { canPick, createGame, pick, tick } from './game';
 import { createRng, type Rng } from './rng';
-import { isComplete, matches } from './rules';
+import { isComplete, isLocked, isLost, isOnTrack, hasHiddenBlocks, travelLimit, wouldTake } from './rules';
 import type { Color, Container, GameState, Level } from './types';
 
 /**
@@ -33,22 +33,17 @@ function downstream(state: GameState, source: Container): Container[] {
 
 /** Where a block of this color leaving `source` would be sorted, as things stand; null if nowhere. */
 function destination(state: GameState, route: Container[], source: Container, color: Color): Container | null {
-  return route.find((c) => c !== source && matches(state, c, color)) ?? null;
+  return route.find((c) => c !== source && wouldTake(state, c, { kind: 'block', color })) ?? null;
 }
 
-/** Whether the container already holds only what it is meant to end up with. */
-function onTrack(container: Container): boolean {
-  if (container.hidden.some(Boolean)) return false;
-  if (container.pattern) return container.blocks.every((color, i) => color === container.pattern?.[i]);
-  const [first] = container.blocks;
-  return container.blocks.every((color) => color === first) && (container.color === null || container.color === first);
-}
+/** Whether the container holds only what it is meant to end up with, as far as the player can tell. */
+const onTrack = (container: Container): boolean => isOnTrack(container) && !hasHiddenBlocks(container);
 
 function worth(state: GameState, move: Move): number {
   const source = state.containers[move.container];
   if (!source) return -Infinity;
   const route = downstream(state, source);
-  const stranded = state.travelLimit > 0 ? -8 : -2;
+  const stranded = travelLimit(state) > 0 ? -8 : -2;
   let value = 0;
 
   // Taking apart something that is already right is rarely a good idea.
@@ -63,7 +58,7 @@ function worth(state: GameState, move: Move): number {
     }
     const target = destination(state, route, source, color);
     if (!target) value += stranded;
-    else if (target.blocks.length === 0 && !target.pattern && target.color === null) value -= 0.5;
+    else if (target.blocks.length === 0 && target.goal === null) value -= 0.5;
     else if (onTrack(target)) value += 3 + target.blocks.length / target.capacity;
     else value -= 1;
   });
@@ -72,8 +67,7 @@ function worth(state: GameState, move: Move): number {
 
 /** How many blocks, from the bottom, already sit where they could stay. */
 function settledDepth(container: Container): number {
-  const wanted = (i: number): Color | null | undefined =>
-    container.pattern ? container.pattern[i] : (container.color ?? container.blocks[0]);
+  const wanted = (i: number): Color | undefined => (container.goal ? container.goal[i] : container.blocks[0]);
   let depth = 0;
   while (depth < container.blocks.length && !container.hidden[depth] && container.blocks[depth] === wanted(depth)) {
     depth++;
@@ -84,7 +78,7 @@ function settledDepth(container: Container): number {
 /** How promising a position is: blocks gathered where they belong, little in the way, room to move. */
 function appraise(state: GameState): number {
   if (state.status === 'won') return 1e6;
-  if (state.status === 'lost') return -1e6;
+  if (isLost(state.status)) return -1e6;
   let value = 0;
   for (const container of state.containers) {
     const depth = settledDepth(container);
@@ -92,19 +86,19 @@ function appraise(state: GameState): number {
     // Gathering pays more than proportionally; anything on top of a good start is in the way.
     value += depth * depth - above * (depth > 0 ? 2 : 1);
     if (isComplete(container)) value += 6;
-    if (container.blocks.length === 0 && container.opensWith === null) value += 2;
-    if (container.opensWith !== null) value -= 6;
-    if (container.hidesKey !== null) value -= 3;
+    if (container.blocks.length === 0 && !isLocked(container)) value += 2;
+    if (isLocked(container)) value -= 6;
+    if (container.key !== null) value -= 3;
   }
   // Blocks still riding have no home yet: a liability, worse under a lap limit.
-  const riding = state.belt.filter((block) => block !== null).length;
-  return value - riding * (state.travelLimit > 0 ? 6 : 3);
+  const riding = state.belt.filter((item) => item !== null).length;
+  return value - riding * (travelLimit(state) > 0 ? 6 : 3);
 }
 
 /** The position as text, to recognise one already seen. */
 const fingerprint = (state: GameState): string =>
-  state.containers.map((c) => `${c.blocks.join(',')}${c.opensWith === null ? '' : 'L'}`).join('|') +
-  `#${state.belt.filter((block) => block !== null).length}`;
+  state.containers.map((c) => `${c.blocks.join(',')}${isLocked(c) ? 'L' : ''}`).join('|') +
+  `#${state.belt.filter((item) => item !== null).length}`;
 
 function allowedMoves(state: GameState): Move[] {
   const moves: Move[] = [];
@@ -169,7 +163,7 @@ function choose(state: GameState, skill: Skill, rng: Rng): Move | null {
 function settle(state: GameState): void {
   const signature = (): number =>
     state.containers.reduce((sum, c, i) => sum + (c.blocks.length + c.leaving.length * 31) * (i + 1), 0) +
-    state.containers.filter((c) => c.opensWith !== null).length * 7919;
+    state.containers.filter(isLocked).length * 7919;
   let last = signature();
   let quiet = 0;
   while (state.status === 'playing' && quiet <= state.belt.length) {

@@ -11,15 +11,15 @@ Implementation plan: `~/.claude/plans/propose-me-an-implementation-stateless-moc
 
 Base game:
 
-- **Containers**: a fixed set along the belt, each with a fixed capacity. All blocks start inside them, unsorted. There is no other supply of blocks. Two kinds:
-  - **Uncolored**: accepts any color while empty; otherwise only the color of its top block.
-  - **Reserved**: for one color. It may start holding other colors; it accepts its own color only, and only when empty or when its top block already has that color.
+- **Containers**: a fixed set along the belt, each with a fixed capacity. All blocks start inside them, unsorted. There is no other supply of blocks. A container either has a **goal** or is **free**:
+  - **Free**: takes any color while empty; otherwise only the color of its top block. It must end empty or full of a single color.
+  - **With a goal**: the exact content it must end with, bottom to top. One color repeated makes a **reserved** container; several colors make a **sequence**. It only takes the next color of its goal, and only when everything it already holds is a correct start, so wrong blocks have to be dug out first.
 - **Pick**: the player takes blocks out of a container from the top only: the top block, alone or with the blocks of the same color directly under it. A pick never mixes colors.
 - **Belt**: a closed loop of cells. Blocks on it circulate continuously. It holds one block per cell.
 - **Placing a pick**: only allowed if the belt has room for all the picked blocks. They enter the belt next to their container as one contiguous group; the conveyor holds back the blocks arriving there until the whole group is on the belt.
 - **Auto-sort**: when a block passes a container that accepts its color and has room, it moves in automatically. The player never sorts by hand. A picked block ignores its own container while leaving, but can re-enter it after a lap.
-- **Win**: nothing on the belt; every reserved container is full of its own color, and every uncolored container is either empty or full of a single color.
-- **Lose**: belt overflow, i.e. no pick is possible and nothing on the belt can be sorted anywhere.
+- **Win**: nothing on the belt; every container with a goal holds exactly its goal, and every free container is either empty or full of a single color.
+- **Lose**: belt overflow (`jammed`), i.e. no pick is possible and nothing on the belt can be sorted anywhere; or, with the lap limit, a block riding too long (`outOfLaps`).
 
 ### Optional constraints
 
@@ -29,8 +29,8 @@ Rules (`Rules` in `src/core/types.ts`):
 
 - `maxLaps` (on by default, 4): a block that goes around the belt that many times without being sorted loses the game ("Too many laps"). Each block on the belt shows its laps left.
 - `beltLimit`: at most that many blocks on the belt, even if it has more cells. The HUD shows used/allowed.
-- `hiddenRatio` (setting `hiddenBlocks` switches it, default share 0.3): that share of the blocks below the top ones start with their color hidden; a block shows once it is uncovered. Top blocks are never hidden. A container holding a hidden block is never complete, so it cannot win and its last place is never held back by the fill order: it has to be dug down to that block first.
-- `fillOrder`: the **reserved containers** must be filled in the level's order (one entry per reserved color). While one of them is still to be filled, the next in the order is the only container of any kind that may be completed: the block that would complete any other container (uncolored, reserved, or sequence) is refused and keeps riding. Once all reserved containers are filled, everything is free. Shown as: a strip of the ordered colors at the top; a pulsing band and a star on the one container to fill now, kept until it is filled; a red no-entry sign in the last free place of every other container that is one block from completion. No numbers on containers. With no reserved container the rule does nothing, so it needs `coloredRatio` above 0.
+- `hiddenRatio` (a level-shape setting, switched by `hiddenBlocks`, default share 0.3): that share of the blocks below the top ones start with their color hidden; a block shows once it is uncovered. Top blocks are never hidden. A container holding a hidden block is never complete, so it cannot win and its last place is never held back by the fill order: it has to be dug down to that block first.
+- `fillOrder`: the **reserved containers** must be filled in the level's order (`Level.order` lists their indices). While one of them is still to be filled, the next in the order is the only container of any kind that may be completed: the block that would complete any other container (uncolored, reserved, or sequence) is refused and keeps riding. Once all reserved containers are filled, everything is free. Shown as: a strip of the ordered colors at the top; a pulsing band and a star on the one container to fill now, kept until it is filled; a red no-entry sign in the last free place of every other container that is one block from completion. No numbers on containers. With no reserved container the rule does nothing, so it needs `coloredRatio` above 0.
 - `surpriseEvery`: every N belt steps, a filled container is emptied back onto the belt, if the belt has room.
 
 Level shape (`GeneratorParams` in `src/core/generator.ts`):
@@ -40,7 +40,7 @@ Level shape (`GeneratorParams` in `src/core/generator.ts`):
 - Locked containers are extra containers that give and take nothing while locked. Each hides a few blocks, taken from the open containers, whose colors only show once it opens; so every lock has to be opened to win.
 - `keyLocks`: each is locked until its own key reaches it. Keys are distinct: a key and its lock share a metal color (gold, silver, copper, ...). No letters or numbers on them, which wrongly suggested an order to open them in; a key lies under the blocks of an open container, is released onto the belt when that container is emptied, and passes every lock but its own.
 
-Rejected after playtesting, do not bring back: picks mixing several colors, even as an option (emptying whole containers made everything too easy); locks that open when a neighboring container is filled, one-sided or two-sided (judged a key lock in disguise); a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
+Rejected after playtesting, do not bring back: a reserved container taking its color on top of a wrong block buried underneath (it now needs a correct start, like a sequence); picks mixing several colors, even as an option (emptying whole containers made everything too easy); locks that open when a neighboring container is filled, one-sided or two-sided (judged a key lock in disguise); a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
 
 ### Simulation model
 
@@ -48,6 +48,7 @@ The belt is a ring of cells advanced in discrete ticks (`src/core/game.ts`); the
 
 - Each tick: blocks standing next to an accepting container are sorted, then every block moves one cell if the next cell is free or being vacated, then each container with leaving blocks lets one onto its cell; then the surprise dump is evaluated.
 - While a container has leaving blocks, the block arriving at its cell is held, blocks behind it pile up, and the container accepts nothing.
+- An item is only sorted once it has moved: one that has not travelled yet is still next to the container it just left, which is how a picked block avoids going straight back.
 - Laps are counted in cells actually travelled, so time spent held back does not count. A block arriving at the end of its last lap still gets its chance to be sorted there. Keys never expire.
 - A pick of N is legal when the belt capacity minus blocks on the belt and blocks still leaving is at least N.
 
@@ -73,8 +74,13 @@ The belt is a ring of cells advanced in discrete ticks (`src/core/game.ts`); the
 
 Hard separation between game logic and everything else:
 
-- `src/core/`: pure game logic. State, rules (pick, belt advance, auto-sort, win/lose detection), seeded level generator. No DOM, no canvas, no timers, no `Math.random`; deterministic given a seed and a list of inputs.
-- `src/render/`: Canvas 2D drawing and animation. Reads core state, never mutates it.
+- `src/core/`: pure game logic. No DOM, no canvas, no timers, no `Math.random`, no readable text; deterministic given a level and a list of picks. Read it in this order:
+  - `types.ts`: the model. A `Level` is containers around a belt plus `Rules`; a `GameState` is that level being played. What rides the belt is a `Cargo`: a block or a key.
+  - `rules.ts`: every question about a position, as small functions: is this container complete, what does it take, which one must be filled next, how much room is left, is the game over.
+  - `game.ts`: the three things that change a game: `createGame`, `pick`, `tick`. `tick` lists its steps in order.
+  - `generator.ts`: builds a level from a seed, one named step at a time.
+  - `bot.ts`, `campaign.ts`: automatic players and the campaign, built on the above.
+- `src/render/`: Canvas 2D drawing and animation. Reads core state, never mutates it. `shapes.ts` holds colors and the small drawings; `draw.ts` composes a frame from one function per thing on screen; `layout.ts` places everything from the viewport.
 - `src/input/`: Pointer Events (mouse + touch through one code path), translated into core actions.
 - `src/audio/`: Web Audio sound effects (place, sort, container full, win, game over).
 - `src/storage/`: `localStorage` persistence (settings, campaign progress and stars).

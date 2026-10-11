@@ -1,18 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { playout, rankByDifficulty, rate } from './bot';
 import { generateLevel, type GeneratorParams } from './generator';
-import { noRules } from './testing';
-import type { Color, ContainerSpec, Level, Rules } from './types';
-
-const box = (cell: number, blocks: Color[], capacity = 2, color: Color | null = null): ContainerSpec => ({
-  cell,
-  blocks,
-  capacity,
-  color,
-  pattern: null,
-  opensWith: null,
-  hidesKey: null,
-});
+import { box, noRules, reservedFor } from './testing';
+import type { ContainerSpec, Level, Rules } from './types';
 
 const level = (containers: ContainerSpec[], rules: Partial<Rules> = {}): Level => ({
   beltSize: 6,
@@ -30,10 +20,11 @@ const params: GeneratorParams = {
   variedSizes: false,
   sequences: 0,
   keyLocks: 0,
+  hiddenRatio: 0,
 };
 
 describe('playout', () => {
-  const swap = level([box(0, [0, 1]), box(2, [1, 0]), box(4, [])]);
+  const swap = level([box(0, [0, 1]), box(2, [1, 0]), box(4, [], { capacity: 2 })]);
 
   it('plays the same game again for the same seed', () => {
     expect(playout(swap, 'random', 7)).toEqual(playout(swap, 'random', 7));
@@ -45,7 +36,7 @@ describe('playout', () => {
 
   it('cannot win a level with no winning position', () => {
     // The reserved container needs two blocks of a color that only has one.
-    const stuck = level([box(0, [0, 1]), box(2, [], 2, 1)]);
+    const stuck = level([box(0, [0, 1]), box(2, [], { goal: reservedFor(1, 2) })]);
     expect(playout(stuck, 'greedy', 1).won).toBe(false);
     expect(playout(stuck, 'planner', 1).won).toBe(false);
   });
@@ -66,7 +57,7 @@ describe('rate', () => {
   });
 
   it('finds no win where there is none', () => {
-    const rating = rate(level([box(0, [0, 1]), box(2, [], 2, 1)]));
+    const rating = rate(level([box(0, [0, 1]), box(2, [], { goal: reservedFor(1, 2) })]));
     expect(rating).toMatchObject({ winnable: false, fewestPicks: null, difficulty: 1, grade: 'noWin' });
   });
 
