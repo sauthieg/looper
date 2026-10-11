@@ -203,9 +203,13 @@ describe('optional rules', () => {
     expect(hidden()).toEqual(hidden());
   });
 
-  it('fill order: the completing block rides until its color is next', () => {
+  it('fill order: the block completing a reserved container rides until its turn', () => {
     // The first container is reserved for a color that never shows up, so it takes nothing back.
-    const containers = [box(0, [0, 1], 2, { color: 7 }), box(2, [0], 2), box(4, [1], 2)];
+    const containers = [
+      box(0, [0, 1], 2, { color: 7 }),
+      box(2, [0], 2, { color: 0 }),
+      box(4, [1], 2, { color: 1 }),
+    ];
     const state = createGame(level(containers, 6, { fillOrder: true }, [0, 1]));
     pick(state, 0, 1);
     ticks(state, 12);

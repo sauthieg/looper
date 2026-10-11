@@ -1,12 +1,17 @@
 import { isKey, keyOf, type BeltBlock, type Color, type Container, type GameState, type Status } from './types';
 
 /** Blocks already in place in a container that expects a sequence: all of them, or none of the wrong ones. */
-function followsPattern(container: Container, pattern: Color[]): boolean {
+export function followsPattern(container: Container, pattern: Color[]): boolean {
   return container.blocks.every((color, i) => color === pattern[i]);
 }
 
-/** Full of a single color (its own color, for a reserved container), or of its whole sequence. */
+/**
+ * Full of a single color (its own color, for a reserved container), or of its whole sequence.
+ * A container still holding a block the player has not seen is never complete: it has to be
+ * dug down to that block first.
+ */
 export function isComplete(container: Container): boolean {
+  if (container.hidden.some(Boolean)) return false;
   if (container.pattern) {
     return container.blocks.length === container.capacity && followsPattern(container, container.pattern);
   }
@@ -25,11 +30,26 @@ export function isSettled(container: Container): boolean {
   return container.color === null && container.pattern === null;
 }
 
-/** With the fill-order rule, the color that has to be completed next; null once all are. */
+/**
+ * With the fill-order rule, the color whose reserved container has to be filled next; null once
+ * all are. The order only lists colors that have a reserved container.
+ */
 export function nextInOrder(state: GameState): Color | null {
-  const single = state.containers.filter((container) => container.pattern === null && isComplete(container));
-  const done = new Set(single.map((container) => container.blocks[0]));
+  const done = new Set(
+    state.containers.filter((c) => c.color !== null && isComplete(c)).map((c) => c.color),
+  );
   return state.order.find((color) => !done.has(color)) ?? null;
+}
+
+/**
+ * With the fill-order rule, whether this container is barred from being completed for now:
+ * as long as a reserved container is still to be filled, the next one in the order is the only
+ * container of any kind that may be completed.
+ */
+export function completionBarred(state: GameState, container: Container): boolean {
+  if (!state.rules.fillOrder) return false;
+  const turn = nextInOrder(state);
+  return turn !== null && container.color !== turn;
 }
 
 /** Whether the container's content lets this block in, regardless of blocks still leaving it. */
@@ -39,16 +59,21 @@ export function matches(state: GameState, container: Container, color: Color): b
   if (container.blocks.length >= container.capacity) return false;
   if (container.pattern) {
     // Only the next color of the sequence, and only on top of a correct start.
-    return followsPattern(container, container.pattern) && container.pattern[container.blocks.length] === color;
+    const next = followsPattern(container, container.pattern) && container.pattern[container.blocks.length] === color;
+    const last = container.blocks.length + 1 === container.capacity && !container.hidden.some(Boolean);
+    return next && !(last && completionBarred(state, container));
   }
   if (container.color !== null && container.color !== color) return false;
   const top = container.blocks.at(-1);
   if (top !== undefined && top !== color) return false;
 
-  // The block that would complete a container has to wait for its color's turn.
+  // The block that would complete a container has to wait for its turn. With a block still
+  // unseen underneath, the container cannot be completed, so nothing is held back.
   const completes =
-    container.blocks.length + 1 === container.capacity && container.blocks.every((b) => b === color);
-  return !(state.rules.fillOrder && completes && nextInOrder(state) !== color);
+    container.blocks.length + 1 === container.capacity &&
+    container.blocks.every((b) => b === color) &&
+    !container.hidden.some(Boolean);
+  return !(completes && completionBarred(state, container));
 }
 
 /** Whether a block passing the container is sorted into it. */

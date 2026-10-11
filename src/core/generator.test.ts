@@ -33,7 +33,9 @@ describe('generateLevel', () => {
       for (let color = 0; color < params.colors; color++) {
         expect(blocks.filter((b) => b === color)).toHaveLength(params.capacity);
       }
-      expect([...level.order].sort()).toEqual([0, 1, 2, 3, 4]);
+      // The fill order lists the reserved colors, each once.
+      const reserved = level.containers.flatMap((c) => (c.color === null ? [] : [c.color]));
+      expect([...level.order].sort()).toEqual(reserved.sort());
     }
   });
 

@@ -113,7 +113,11 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
   return {
     beltSize: params.beltSize,
     rules,
-    order: shuffle([...single], rng),
+    // The fill order is about the reserved containers: one entry per reserved color.
+    order: shuffle(
+      all.flatMap((container) => (container.color === null ? [] : [container.color])),
+      rng,
+    ),
     containers: all.map((container, i) => ({
       ...container,
       cell: (offset + Math.floor((i * params.beltSize) / count)) % params.beltSize,

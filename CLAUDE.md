@@ -30,8 +30,8 @@ Rules (`Rules` in `src/core/types.ts`):
 - `maxLaps` (on by default, 4): a block that goes around the belt that many times without being sorted loses the game ("Too many laps"). Each block on the belt shows its laps left.
 - `beltLimit`: at most that many blocks on the belt, even if it has more cells. The HUD shows used/allowed.
 - `sameColorPicks`: a pick may only take blocks of one color.
-- `hiddenRatio` (setting `hiddenBlocks` switches it, default share 0.3): that share of the blocks below the top ones start with their color hidden; a block shows once it is uncovered. Top blocks are never hidden.
-- `fillOrder`: colors must be completed in the level's order. The block that would complete a container is refused until its color is next, and keeps riding. Shown twice: a strip of colors in order at the top, and on the board a pulsing band and a star on the container to fill now (the one reserved for, or already gathering, the next color). No numbers on containers.
+- `hiddenRatio` (setting `hiddenBlocks` switches it, default share 0.3): that share of the blocks below the top ones start with their color hidden; a block shows once it is uncovered. Top blocks are never hidden. A container holding a hidden block is never complete, so it cannot win and its last place is never held back by the fill order: it has to be dug down to that block first.
+- `fillOrder`: the **reserved containers** must be filled in the level's order (one entry per reserved color). While one of them is still to be filled, the next in the order is the only container of any kind that may be completed: the block that would complete any other container (uncolored, reserved, or sequence) is refused and keeps riding. Once all reserved containers are filled, everything is free. Shown as: a strip of the ordered colors at the top; a pulsing band and a star on the one container to fill now, kept until it is filled; a red no-entry sign in the last free place of every other container that is one block from completion. No numbers on containers. With no reserved container the rule does nothing, so it needs `coloredRatio` above 0.
 - `surpriseEvery`: every N belt steps, a filled container is emptied back onto the belt, if the belt has room.
 
 Level shape (`GeneratorParams` in `src/core/generator.ts`):
@@ -57,6 +57,7 @@ The belt is a ring of cells advanced in discrete ticks (`src/core/game.ts`); the
 
 - The **Settings** button (top right) opens a panel with every knob: level shape, constraints, belt speed, level seed. "Apply and restart" saves them in `localStorage` and starts a level.
 - `src/tuning.ts` holds the defaults and the list of fields the panel shows; a new setting needs an entry in both.
+- The panel has two share buttons under the seed (`shareLink` in `src/ui/config.ts`). **Copy level** gives a link with the seed and every setting as URL parameters. **Copy position** adds the picks made so far and the step reached (`replay`, `at`); opening it replays them and waits, paused, in the exact same state, which works because the core is deterministic. The link's path is what matters, so it reproduces on any port. Ask for a position link when a bug report depends on what is on screen.
 - URL parameters still override saved settings for a one-off (`?colors=6&fillOrder=1`); `?seed=<n>` selects a generated level, `?sample=<n>` a hand-written one from `src/core/levels/sample.ts`.
 - Tap a block in a container to pick it and everything above it (toward the belt). A pick that is not allowed flashes red.
 - Keys: R restart, N next level, B previous, Space pause, +/- simulation speed.

@@ -1,4 +1,4 @@
-import { isComplete, nextInOrder } from '../core/rules';
+import { completionBarred, followsPattern, isComplete, nextInOrder } from '../core/rules';
 import { isKey, keyOf, type Color, type GameState } from '../core/types';
 import type { Viewport } from './canvas';
 import type { BlockHit, Layout } from './layout';
@@ -182,12 +182,13 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
 
   const turn = state.rules.fillOrder ? nextInOrder(state) : null;
 
+  // Fill order: the one container to fill now, the reserved container of the next color in the
+  // order, even if it is locked. It keeps its mark until it is filled.
+  const homes = new Set(turn === null ? [] : state.containers.filter((c) => c.color === turn && !isComplete(c)));
+
   state.containers.forEach((container, c) => {
-    // With the fill order on, the container to fill now sits on a pulsing band, under a star.
-    const [first] = container.blocks;
-    const gathering =
-      container.color ?? (first !== undefined && container.blocks.every((b) => b === first) ? first : null);
-    if (turn !== null && gathering === turn && !isComplete(container) && container.lock === null) {
+    // The container to fill now sits on a pulsing band, under a star.
+    if (turn !== null && homes.has(container)) {
       const from = layout.containerBlock(container, 0);
       const to = layout.containerBlock(container, container.capacity - 1);
       const pulse = 0.5 + 0.5 * Math.sin(scene.time / 260);
@@ -261,6 +262,27 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
         ctx.lineWidth = Math.max(2, slotSize * 0.08);
         ctx.stroke();
       }
+    }
+
+    // Fill order: one place left, but this container may not be completed for now. A no-entry
+    // sign in that place says why the last block keeps riding past. Never shown when it would
+    // give away blocks the player cannot see.
+    const oneLeft = container.blocks.length + 1 === container.capacity;
+    const single = container.color ?? container.blocks[0] ?? null;
+    const ready = container.pattern
+      ? followsPattern(container, container.pattern)
+      : single !== null && container.blocks.every((b) => b === single);
+    const visible = !container.lock && !container.hidden.some(Boolean);
+    if (oneLeft && ready && visible && completionBarred(state, container)) {
+      const p = layout.containerBlock(container, container.blocks.length);
+      const r = slotSize * 0.27;
+      ctx.strokeStyle = WARNING;
+      ctx.lineWidth = Math.max(2.5, slotSize * 0.09);
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      ctx.moveTo(p.x - r * 0.7, p.y - r * 0.7);
+      ctx.lineTo(p.x + r * 0.7, p.y + r * 0.7);
+      ctx.stroke();
     }
 
     if (container.lock) {

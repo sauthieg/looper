@@ -9,7 +9,7 @@ import { draw } from './render/draw';
 import { computeLayout, hitContainerBlock, type BlockHit, type Point } from './render/layout';
 import { loadSettings, saveSettings } from './storage/storage';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from './tuning';
-import { createConfigPanel } from './ui/config';
+import { createConfigPanel, readPosition, type Move } from './ui/config';
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) throw new Error('Missing #game canvas');
@@ -64,11 +64,45 @@ let state = createGame(level);
 let previousCells = snapshot(state);
 let accumulator = 0;
 
+/** Picks made since the level started, kept so the position can be shared and replayed. */
+let moves: Move[] = [];
+
 function restart(): void {
   state = createGame(level);
   previousCells = snapshot(state);
   accumulator = 0;
   refused = null;
+  moves = [];
+}
+
+/** Picks through the game and remembers the move; false if the pick is not allowed. */
+function play(container: number, count: number): boolean {
+  const tickNow = state.ticks;
+  if (!pick(state, container, count)) return false;
+  moves.push({ tick: tickNow, container, count });
+  return true;
+}
+
+// A link can carry a position: replay its picks at the steps they were made, stop where it stopped,
+// and wait there paused. The simulation is deterministic, so this is the exact same state.
+const shared = readPosition(params);
+if (shared) {
+  const due = (): void => {
+    for (const move of shared.moves) if (move.tick === state.ticks) play(move.container, move.count);
+  };
+  while (state.ticks < shared.ticks && !state.expired) {
+    due();
+    previousCells = snapshot(state);
+    tick(state);
+  }
+  due();
+  paused = true;
+}
+
+/** Leaving the shared position: its replay must not come back on the next reload. */
+function forgetPosition(): void {
+  params.delete('at');
+  params.delete('replay');
 }
 
 function changeLevel(delta: number): void {
@@ -80,13 +114,19 @@ function changeLevel(delta: number): void {
     seed += delta;
     params.set('seed', String(seed));
   }
+  forgetPosition();
   history.replaceState(null, '', `?${params}`);
   level = buildLevel();
   restart();
 }
 
 const panel = createConfigPanel({
-  current: () => ({ tuning, seed }),
+  current: () => ({
+    tuning,
+    seed,
+    sample: sample !== null && sample < samples().length ? sample : null,
+    position: { ticks: state.ticks, moves },
+  }),
   apply(next, nextSeed) {
     let generated: Level;
     try {
@@ -101,6 +141,7 @@ const panel = createConfigPanel({
     // The panel now owns the settings: drop URL overrides so a reload shows the same game.
     for (const field of tuningFields) params.delete(field.key);
     params.delete('sample');
+    forgetPosition();
     params.set('seed', String(seed));
     history.replaceState(null, '', `?${params}`);
     level = generated;
@@ -116,7 +157,7 @@ attachPointer(canvas, {
     if (state.status === 'lost') return restart();
     const hit = hitContainerBlock(computeLayout(viewport, level), state.containers, point);
     const container = hit && state.containers[hit.container];
-    if (hit && container && !pick(state, hit.container, container.blocks.length - hit.index)) {
+    if (hit && container && !play(hit.container, container.blocks.length - hit.index)) {
       refused = { hit, until: performance.now() + REFUSAL_FLASH_MS };
     }
   },

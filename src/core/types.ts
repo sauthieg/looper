@@ -60,7 +60,7 @@ export interface Level {
   /** Number of cells around the belt, which is also how many blocks it can hold. */
   beltSize: number;
   rules: Rules;
-  /** Order in which the single-color containers must be completed when `rules.fillOrder` is on. */
+  /** Colors of the reserved containers, in the order they must be filled when `rules.fillOrder` is on. */
   order: Color[];
   containers: ContainerSpec[];
 }
