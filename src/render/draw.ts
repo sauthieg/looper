@@ -30,11 +30,10 @@ const NEUTRAL = '#7a8092';
 const TEXT = '#e8eaf0';
 const TEXT_DIM = '#9aa0b4';
 const WARNING = '#ff5252';
-/** Each key and its lock share a metal and a letter. */
+/** Each key and its lock share a metal. Colors only, no letters or numbers: nothing says which to open first. */
 const KEY_TINTS = ['#ffc83d', '#d5dbe8', '#ff9a62', '#7fe3c4'];
 const KEY_INK = '#2a2010';
 const keyTint = (id: number): string => KEY_TINTS[id % KEY_TINTS.length] ?? '#ffc83d';
-const keyLetter = (id: number): string => String.fromCharCode(65 + (id % 26));
 const UNKNOWN = '#3a3f4d';
 const MARK = 'rgba(0, 0, 0, 0.3)';
 
@@ -148,11 +147,10 @@ function padlock(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: nu
 function block(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color: Color): void {
   square(ctx, cx, cy, size);
   if (isKey(color)) {
-    // A key travels as a metal block with its letter, so it stands out on the dark belt.
+    // A key travels as a block in its metal, so it stands out on the dark belt.
     ctx.fillStyle = keyTint(keyOf(color));
     ctx.fill();
-    key(ctx, cx, cy - size * 0.12, size * 0.8, KEY_INK);
-    label(ctx, keyLetter(keyOf(color)), cx, cy + size * 0.24, size * 0.34, KEY_INK);
+    key(ctx, cx, cy, size * 0.9, KEY_INK);
     return;
   }
   ctx.fillStyle = colorOf(color);
@@ -296,7 +294,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     }
 
     if (container.opensWith !== null) {
-      // A padlock on the belt end, in its key's metal and with the key's letter.
+      // A padlock on the belt end, in its key's metal.
       const p = layout.containerBlock(container, container.capacity - 1);
       const tint = keyTint(container.opensWith);
       ctx.beginPath();
@@ -307,7 +305,6 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
       ctx.lineWidth = outline;
       ctx.stroke();
       padlock(ctx, p.x, p.y - slotSize * 0.04, slotSize * 1.1, tint);
-      label(ctx, keyLetter(container.opensWith), p.x, p.y + slotSize * 0.13, slotSize * 0.3, KEY_INK);
     }
     if (container.hidesKey !== null) {
       // The key waits under the bottom block: a badge past the outer end of the container.
@@ -316,8 +313,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
       ctx.arc(p.x, p.y, slotSize * 0.44, 0, Math.PI * 2);
       ctx.fillStyle = keyTint(container.hidesKey);
       ctx.fill();
-      key(ctx, p.x, p.y - slotSize * 0.1, slotSize * 0.66, KEY_INK);
-      label(ctx, keyLetter(container.hidesKey), p.x, p.y + slotSize * 0.2, slotSize * 0.3, KEY_INK);
+      key(ctx, p.x, p.y, slotSize * 0.72, KEY_INK);
     }
 
     // Blocks on their way out keep their place, shrunk, until the belt takes them.
