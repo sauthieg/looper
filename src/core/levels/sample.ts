@@ -6,7 +6,6 @@ const box = (cell: number, blocks: Color[], color: Color | null = null): Contain
   pattern: null,
   cell,
   blocks,
-  lock: null,
   opensWith: null,
   hidesKey: null,
 });

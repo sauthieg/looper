@@ -10,7 +10,6 @@ const box = (blocks: Color[], over: Partial<ContainerSpec> = {}): ContainerSpec 
   cell: 0,
   blocks,
   pattern: null,
-  lock: null,
   opensWith: null,
   hidesKey: null,
   ...over,
@@ -57,30 +56,14 @@ describe('accepts', () => {
     expect(takes(box([2, 2, 2]), 2)).toBe(false);
   });
 
-  it('locked container accepts no block', () => {
-    expect(takes(box([], { lock: 'neighbor' }), 1)).toBe(false);
-    expect(takes(box([], { lock: 'key' }), 1)).toBe(false);
-    expect(takes(box([], { lock: 'neighbor' }), keyColor(0))).toBe(false);
+  it('locked container accepts no block, and no key but its own', () => {
+    expect(takes(box([], { opensWith: 1 }), 1)).toBe(false);
+    expect(takes(box([], { opensWith: 1 }), keyColor(1))).toBe(true);
+    expect(takes(box([], { opensWith: 1 }), keyColor(0))).toBe(false);
+  });
+
+  it('open container accepts no key', () => {
     expect(takes(box([]), keyColor(0))).toBe(false);
-  });
-
-  it('a key lock accepts its own key only', () => {
-    expect(takes(box([], { lock: 'key', opensWith: 1 }), keyColor(1))).toBe(true);
-    expect(takes(box([], { lock: 'key', opensWith: 1 }), keyColor(0))).toBe(false);
-  });
-
-  it('with the fill order, refuses the completing block until its color is next', () => {
-    const state = game(
-      [box([0, 0], { color: 0 }), box([1, 1], { color: 1 }), box([1], { color: 1 })],
-      { fillOrder: true },
-      [1, 0],
-    );
-    const [zeros, ones, started] = state.containers;
-    expect(nextInOrder(state)).toBe(1);
-    expect(zeros && accepts(state, zeros, 0)).toBe(false);
-    expect(ones && accepts(state, ones, 1)).toBe(true);
-    // A block that does not complete the container is always welcome.
-    expect(started && accepts(state, started, 1)).toBe(true);
   });
 });
 
@@ -92,6 +75,18 @@ describe('fill order', () => {
     const [started, oneLeft] = state.containers;
     expect(started && accepts(state, started, 0)).toBe(true);
     expect(oneLeft && accepts(state, oneLeft, 0)).toBe(false);
+  });
+
+  it('names the next reserved container to fill, and holds back the others', () => {
+    const state = game(
+      [box([0, 0], { color: 0 }), box([1, 1], { color: 1 }), box([1], { color: 1 })],
+      rules,
+      [1, 0],
+    );
+    const [zeros, ones] = state.containers;
+    expect(nextInOrder(state)).toBe(1);
+    expect(zeros && accepts(state, zeros, 0)).toBe(false);
+    expect(ones && accepts(state, ones, 1)).toBe(true);
   });
 
   it('lets an ordered color be completed only in its reserved container', () => {

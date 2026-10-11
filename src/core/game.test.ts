@@ -15,7 +15,7 @@ const box = (
   blocks: Color[],
   capacity = Math.max(blocks.length, 1),
   over: Partial<ContainerSpec> = {},
-): ContainerSpec => ({ cell, blocks, capacity, color: null, pattern: null, lock: null, opensWith: null, hidesKey: null, ...over });
+): ContainerSpec => ({ cell, blocks, capacity, color: null, pattern: null, opensWith: null, hidesKey: null, ...over });
 
 const colors = (state: GameState): (Color | null)[] => state.belt.map((b) => b?.color ?? null);
 
@@ -220,32 +220,18 @@ describe('optional rules', () => {
     expect(state.containers.map((c) => c.blocks)).toEqual([[], [0, 0], [1, 1]]);
   });
 
-  it('neighbor lock: opens when a container next to it is filled', () => {
-    const containers = [box(0, [0], 2), box(1, [], 2, { lock: 'neighbor' }), box(4, [1, 0])];
-    const state = createGame(level(containers));
-    expect(canPick(state, 1, 1)).toBe(false);
-    pick(state, 2, 1);
-    ticks(state, 6);
-    expect(state.containers[0]?.blocks).toEqual([0, 0]);
-    expect(state.containers[1]?.lock).toBeNull();
-
-    pick(state, 2, 1);
-    ticks(state, 6);
-    expect(state.containers[1]?.blocks).toEqual([1]);
-  });
-
   it('key lock: emptying the container that hides the key releases it, and it opens its own lock only', () => {
     const containers = [
       box(0, [5], 2, { hidesKey: 1 }),
       box(2, [], 1),
-      box(3, [], 1, { lock: 'key', opensWith: 0 }),
-      box(4, [], 1, { lock: 'key', opensWith: 1 }),
+      box(3, [], 1, { opensWith: 0 }),
+      box(4, [], 1, { opensWith: 1 }),
     ];
     const state = createGame(level(containers));
     pick(state, 0, 1);
     expect(state.containers[0]?.leaving.map((b) => b.color)).toEqual([5, keyColor(1)]);
     ticks(state, 10);
-    expect(state.containers.map((c) => c.lock)).toEqual([null, null, 'key', null]);
+    expect(state.containers.map((c) => c.opensWith)).toEqual([null, null, 0, null]);
     expect(state.containers.map((c) => c.blocks)).toEqual([[], [5], [], []]);
     expect(state.status).toBe('won');
   });
@@ -259,14 +245,15 @@ describe('optional rules', () => {
     expect(state.status).toBe('won');
   });
 
-  it('locks: the blocks behind a lock stay hidden until it opens', () => {
-    const containers = [box(0, [0], 2), box(1, [2, 3], 2, { lock: 'neighbor' }), box(4, [1, 0])];
+  it('key lock: the blocks behind a lock stay hidden until it opens', () => {
+    const containers = [box(0, [5], 2, { hidesKey: 0 }), box(2, [], 1), box(4, [2, 3], 2, { opensWith: 0 })];
     const state = createGame(level(containers));
-    expect(state.containers[1]?.hidden).toEqual([true, true]);
-    pick(state, 2, 1);
-    ticks(state, 6);
-    expect(state.containers[1]?.lock).toBeNull();
-    expect(state.containers[1]?.hidden).toEqual([false, false]);
+    expect(state.containers[2]?.hidden).toEqual([true, true]);
+    expect(canPick(state, 2, 1)).toBe(false);
+    pick(state, 0, 1);
+    ticks(state, 10);
+    expect(state.containers[2]?.opensWith).toBeNull();
+    expect(state.containers[2]?.hidden).toEqual([false, false]);
   });
 
   it('surprise dump: empties a filled container back onto the belt', () => {

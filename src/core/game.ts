@@ -29,9 +29,9 @@ export function createGame(level: Level): GameState {
 /** Hides the wanted share of the blocks that are not on top, the same ones every time for a given level. */
 function hideBlocks(state: GameState, level: Level): void {
   // Behind a lock nothing shows at all, until it opens.
-  for (const container of state.containers) if (container.lock) container.hidden.fill(true);
+  for (const container of state.containers) if (container.opensWith !== null) container.hidden.fill(true);
   const buried = state.containers.flatMap((container) =>
-    container.lock ? [] : container.blocks.slice(0, -1).map((_, index) => ({ container, index })),
+    container.opensWith !== null ? [] : container.blocks.slice(0, -1).map((_, index) => ({ container, index })),
   );
   const rng = createRng(level.beltSize * 7919 + buried.length);
   for (let n = Math.round(level.rules.hiddenRatio * buried.length); n > 0 && buried.length > 0; n--) {
@@ -46,7 +46,7 @@ export function canPick(state: GameState, containerIndex: number, count: number)
   if (
     state.status !== 'playing' ||
     container === undefined ||
-    container.lock !== null ||
+    container.opensWith !== null ||
     !Number.isInteger(count) ||
     count < 1 ||
     count > container.blocks.length ||
@@ -104,7 +104,6 @@ export function tick(state: GameState): void {
       state.belt[container.cell] = container.leaving.shift() ?? null;
     }
   }
-  openNeighborLocks(state);
   surpriseDump(state);
   state.status = evaluateStatus(state);
 }
@@ -157,20 +156,8 @@ function advanceBelt(state: GameState): void {
 
 /** Opens a container and shows what it held. */
 function unlock(container: Container): void {
-  container.lock = null;
   container.opensWith = null;
   container.hidden.fill(false);
-}
-
-/** A neighbor lock opens once the container before or after it along the belt is filled. */
-function openNeighborLocks(state: GameState): void {
-  const ring = [...state.containers].sort((a, b) => a.cell - b.cell);
-  ring.forEach((container, i) => {
-    if (container.lock !== 'neighbor') return;
-    const before = ring[(i - 1 + ring.length) % ring.length];
-    const after = ring[(i + 1) % ring.length];
-    if ((before && isComplete(before)) || (after && isComplete(after))) unlock(container);
-  });
 }
 
 /** From time to time a filled container is emptied back onto the belt, if the belt has room for it. */

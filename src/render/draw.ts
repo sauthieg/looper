@@ -30,7 +30,6 @@ const KEY_TINTS = ['#ffc83d', '#d5dbe8', '#ff9a62', '#7fe3c4'];
 const KEY_INK = '#2a2010';
 const keyTint = (id: number): string => KEY_TINTS[id % KEY_TINTS.length] ?? '#ffc83d';
 const keyLetter = (id: number): string => String.fromCharCode(65 + (id % 26));
-const STEEL = '#9fb4d8';
 const UNKNOWN = '#3a3f4d';
 const MARK = 'rgba(0, 0, 0, 0.3)';
 
@@ -232,7 +231,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
           }
           ctx.globalAlpha = 1;
         }
-        ctx.setLineDash(container.lock ? [slotSize * 0.14, slotSize * 0.12] : []);
+        ctx.setLineDash(container.opensWith !== null ? [slotSize * 0.14, slotSize * 0.12] : []);
         ctx.strokeStyle = tint;
         ctx.lineWidth = outline;
         ctx.stroke();
@@ -272,7 +271,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     const ready = container.pattern
       ? followsPattern(container, container.pattern)
       : single !== null && container.blocks.every((b) => b === single);
-    const visible = !container.lock && !container.hidden.some(Boolean);
+    const visible = container.opensWith === null && !container.hidden.some(Boolean);
     if (oneLeft && ready && visible && completionBarred(state, container)) {
       const p = layout.containerBlock(container, container.blocks.length);
       const r = slotSize * 0.27;
@@ -285,11 +284,10 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
       ctx.stroke();
     }
 
-    if (container.lock) {
-      // A padlock on the belt end: in its key's metal with the key's letter, or steel with
-      // arrows when it opens once a neighbor is filled.
+    if (container.opensWith !== null) {
+      // A padlock on the belt end, in its key's metal and with the key's letter.
       const p = layout.containerBlock(container, container.capacity - 1);
-      const tint = container.opensWith === null ? STEEL : keyTint(container.opensWith);
+      const tint = keyTint(container.opensWith);
       ctx.beginPath();
       ctx.arc(p.x, p.y, slotSize * 0.5, 0, Math.PI * 2);
       ctx.fillStyle = BACKGROUND;
@@ -298,8 +296,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
       ctx.lineWidth = outline;
       ctx.stroke();
       padlock(ctx, p.x, p.y - slotSize * 0.04, slotSize * 1.1, tint);
-      const sign = container.opensWith === null ? '\u2194' : keyLetter(container.opensWith);
-      label(ctx, sign, p.x, p.y + slotSize * 0.13, slotSize * 0.3, KEY_INK);
+      label(ctx, keyLetter(container.opensWith), p.x, p.y + slotSize * 0.13, slotSize * 0.3, KEY_INK);
     }
     if (container.hidesKey !== null) {
       // The key waits under the bottom block: a badge past the outer end of the container.

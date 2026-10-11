@@ -38,17 +38,16 @@ Level shape (`GeneratorParams` in `src/core/generator.ts`):
 
 - `variedSizes`: colors get between `capacity - 1` and `capacity + 1` blocks; each color has a container of exactly its size.
 - `sequences`: that many containers expect a sequence of colors, bottom to top, instead of a single color; they come **in addition to** reserved and uncolored containers. As many colors are set aside to make the sequences (so 2 or more are needed to mix colors); the other colors still fill one container each. A sequence container only takes the next color of its sequence, and only on top of a correct start, so wrong blocks have to be dug out first. Each of its places is outlined in the expected color (an empty one also shows the mark faintly); no extra icon on filled places, the outline was judged enough. The fill order only concerns the single-color containers.
-- Locked containers (both kinds) are extra containers that give and take nothing while locked. Each hides a few blocks, taken from the open containers, whose colors only show once it opens; so every lock has to be opened to win.
-- `neighborLocks`: locked until a container next to them along the belt is filled.
+- Locked containers are extra containers that give and take nothing while locked. Each hides a few blocks, taken from the open containers, whose colors only show once it opens; so every lock has to be opened to win.
 - `keyLocks`: each is locked until its own key reaches it. Keys are distinct (a letter and a metal shared with their lock); a key lies under the blocks of an open container, is released onto the belt when that container is emptied, and passes every lock but its own.
 
-Rejected after playtesting, do not bring back: a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
+Rejected after playtesting, do not bring back: locks that open when a neighboring container is filled, one-sided or two-sided (judged a key lock in disguise); a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
 
 ### Simulation model
 
 The belt is a ring of cells advanced in discrete ticks (`src/core/game.ts`); the renderer interpolates between ticks.
 
-- Each tick: blocks standing next to an accepting container are sorted, then every block moves one cell if the next cell is free or being vacated, then each container with leaving blocks lets one onto its cell; then neighbor locks and the surprise dump are evaluated.
+- Each tick: blocks standing next to an accepting container are sorted, then every block moves one cell if the next cell is free or being vacated, then each container with leaving blocks lets one onto its cell; then the surprise dump is evaluated.
 - While a container has leaving blocks, the block arriving at its cell is held, blocks behind it pile up, and the container accepts nothing.
 - Laps are counted in cells actually travelled, so time spent held back does not count. A block arriving at the end of its last lap still gets its chance to be sorted there. Keys never expire.
 - A pick of N is legal when the belt capacity minus blocks on the belt and blocks still leaving is at least N.

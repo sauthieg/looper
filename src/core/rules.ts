@@ -54,8 +54,8 @@ export function completionBarred(state: GameState, container: Container): boolea
 
 /** Whether the container's content lets this block in, regardless of blocks still leaving it. */
 export function matches(state: GameState, container: Container, color: Color): boolean {
-  if (isKey(color)) return container.lock === 'key' && container.opensWith === keyOf(color);
-  if (container.lock !== null) return false;
+  if (isKey(color)) return container.opensWith === keyOf(color);
+  if (container.opensWith !== null) return false;
   if (container.blocks.length >= container.capacity) return false;
   if (container.pattern) {
     // Only the next color of the sequence, and only on top of a correct start.
@@ -106,7 +106,7 @@ export function evaluateStatus(state: GameState): Status {
   const blocks = circulating(state);
   if (blocks.length === 0 && state.containers.every(isSettled)) return 'won';
 
-  const pickable = state.containers.some((c) => c.lock === null && c.blocks.length > 0);
+  const pickable = state.containers.some((c) => c.opensWith === null && c.blocks.length > 0);
   if (freeCells(state) >= 1 && pickable) return 'playing';
 
   // No pick is possible: the game only goes on if something can still be sorted.

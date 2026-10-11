@@ -9,9 +9,6 @@ export const keyColor = (key: number): Color => -1 - key;
 export const isKey = (color: Color): boolean => color < 0;
 export const keyOf = (color: Color): number => -1 - color;
 
-/** `neighbor`: opens when a container next to it is filled. `key`: opens when its own key passes it. */
-export type Lock = 'neighbor' | 'key';
-
 export interface ContainerSpec {
   capacity: number;
   /** Color the container is reserved for, or null for an uncolored container. */
@@ -25,9 +22,10 @@ export interface ContainerSpec {
   cell: number;
   /** Blocks from bottom to top; blocks are picked from, and sorted onto, the end. */
   blocks: Color[];
-  /** A locked container gives and takes nothing, and keeps its blocks hidden. */
-  lock: Lock | null;
-  /** For a key lock, the number of the key that opens it. */
+  /**
+   * Number of the key that opens the container, or null when it is not locked. A locked
+   * container gives and takes nothing, and keeps its blocks hidden.
+   */
   opensWith: number | null;
   /** Number of the key lying under the blocks, released when the container is emptied. */
   hidesKey: number | null;

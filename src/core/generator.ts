@@ -17,8 +17,6 @@ export interface GeneratorParams {
    * set aside to make those sequences; the other colors still fill one container each.
    */
   sequences: number;
-  /** Extra containers, locked until a neighbor is filled; they hide a few blocks. */
-  neighborLocks: number;
   /** Extra containers, each locked until its own key, buried under another container's blocks, reaches it. */
   keyLocks: number;
 }
@@ -39,8 +37,7 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
   const rng = createRng(seed);
   // One key hides under each full container at most.
   const keyLocks = Math.min(params.keyLocks, params.colors);
-  const locks = params.neighborLocks + keyLocks;
-  const count = params.colors + params.emptyContainers + locks;
+  const count = params.colors + params.emptyContainers + keyLocks;
   if (count > params.beltSize) {
     throw new Error(`A belt of ${params.beltSize} cells cannot hold ${count} containers`);
   }
@@ -55,21 +52,18 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
   const containers: Omit<ContainerSpec, 'cell'>[] = [];
   let taken = 0;
   for (const size of sizes) {
-    containers.push({ capacity: size, color: null, blocks: blocks.slice(taken, taken + size), lock: null, opensWith: null, hidesKey: null, pattern: null });
+    containers.push({ capacity: size, color: null, blocks: blocks.slice(taken, taken + size), opensWith: null, hidesKey: null, pattern: null });
     taken += size;
   }
   const empties: Omit<ContainerSpec, 'cell'>[] = [];
-  for (let i = 0; i < locks + params.emptyContainers; i++) {
+  for (let i = 0; i < keyLocks + params.emptyContainers; i++) {
     const capacity = sizes[rng.int(sizes.length)] ?? params.capacity;
-    empties.push({ capacity, color: null, blocks: [], lock: null, opensWith: null, hidesKey: null, pattern: null });
+    empties.push({ capacity, color: null, blocks: [], opensWith: null, hidesKey: null, pattern: null });
   }
 
   // Locked containers come on top of the open empty ones, so nothing is trapped behind a lock.
-  const locked = empties.slice(0, locks);
-  locked.forEach((container, i) => {
-    container.lock = i < params.neighborLocks ? 'neighbor' : 'key';
-    if (container.lock === 'key') container.opensWith = i - params.neighborLocks;
-  });
+  const locked = empties.slice(0, keyLocks);
+  locked.forEach((container, key) => (container.opensWith = key));
   // Each key lies under a different open container; every one of those keeps at least a block.
   shuffle([...containers], rng)
     .slice(0, keyLocks)

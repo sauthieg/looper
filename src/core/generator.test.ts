@@ -10,7 +10,6 @@ const params: GeneratorParams = {
   beltSize: 12,
   variedSizes: false,
   sequences: 0,
-  neighborLocks: 0,
   keyLocks: 0,
 };
 
@@ -63,9 +62,9 @@ describe('generateLevel', () => {
 
   it('adds each lock as an extra container hiding a few blocks, with one distinct key per key lock', () => {
     for (const seed of seeds) {
-      const { containers } = make(seed, { neighborLocks: 1, keyLocks: 3 });
-      const locked = containers.filter((c) => c.lock !== null);
-      expect(containers.filter((c) => c.lock === 'neighbor')).toHaveLength(1);
+      const { containers } = make(seed, { keyLocks: 3 });
+      const locked = containers.filter((c) => c.opensWith !== null);
+      expect(locked).toHaveLength(3);
       for (const container of locked) {
         expect(container.blocks.length).toBeGreaterThanOrEqual(1);
         expect(container.blocks.length).toBeLessThanOrEqual(container.capacity);
@@ -76,14 +75,14 @@ describe('generateLevel', () => {
       const holders = containers.filter((c) => c.hidesKey !== null);
       expect([...opened].sort()).toEqual([0, 1, 2]);
       expect(holders.map((c) => c.hidesKey).sort()).toEqual([0, 1, 2]);
-      expect(holders.every((c) => c.lock === null && c.blocks.length > 0)).toBe(true);
+      expect(holders.every((c) => c.opensWith === null && c.blocks.length > 0)).toBe(true);
 
       // Hiding blocks behind locks does not change how many there are of each color.
       const blocks = containers.flatMap((c) => c.blocks);
       for (let color = 0; color < params.colors; color++) {
         expect(blocks.filter((b) => b === color)).toHaveLength(params.capacity);
       }
-      const open = containers.filter((c) => c.lock === null && c.blocks.length === 0);
+      const open = containers.filter((c) => c.opensWith === null && c.blocks.length === 0);
       expect(open).toHaveLength(params.emptyContainers);
     }
   });
