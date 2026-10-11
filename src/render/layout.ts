@@ -1,0 +1,168 @@
+import type { Container, Level } from '../core/types';
+import type { Viewport } from './canvas';
+
+export interface Point {
+  x: number;
+  y: number;
+}
+
+/** A point on the belt with its outward normal. */
+export interface LoopPoint extends Point {
+  nx: number;
+  ny: number;
+}
+
+interface Loop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** Corner radius. */
+  r: number;
+}
+
+export interface Layout {
+  /** Size of a block on the belt. */
+  blockSize: number;
+  /** Size of a block inside a container. */
+  slotSize: number;
+  loop: Loop;
+  /** Center of a belt cell; fractional cells give points in between. */
+  beltPoint(cell: number): LoopPoint;
+  /** Center of the place a container block occupies, index 0 being the bottom (farthest from the belt). */
+  containerBlock(container: { cell: number; capacity: number }, index: number): Point;
+}
+
+const HUD_HEIGHT = 28;
+/** Extra room under the HUD line for the fill-order strip. */
+export const ORDER_STRIP_HEIGHT = 30;
+const MAX_BLOCK = 64;
+/** Distance from the belt center to the nearest container block, in block sizes. */
+const CONTAINER_GAP = 0.75;
+const SLOT_RATIO = 0.8;
+
+/** Rounded-rectangle perimeter is linear in the corner radius; this is the part lost per unit of radius. */
+const CORNER_LOSS = 8 - 2 * Math.PI;
+const CORNER_RATIO = 0.3;
+
+function perimeter(loop: Loop): number {
+  return 2 * (loop.w + loop.h) - CORNER_LOSS * loop.r;
+}
+
+/** Point at a clockwise distance along the loop, starting at the left end of the top edge. */
+function pointOnLoop(loop: Loop, distance: number): LoopPoint {
+  const { x, y, w, h, r } = loop;
+  const sx = w - 2 * r;
+  const sy = h - 2 * r;
+  const arc = (Math.PI * r) / 2;
+  const total = perimeter(loop);
+  let d = ((distance % total) + total) % total;
+
+  const corner = (cx: number, cy: number, start: number): LoopPoint => {
+    const a = start + d / r;
+    return { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a), nx: Math.cos(a), ny: Math.sin(a) };
+  };
+
+  if (d < sx) return { x: x + r + d, y, nx: 0, ny: -1 };
+  d -= sx;
+  if (d < arc) return corner(x + w - r, y + r, -Math.PI / 2);
+  d -= arc;
+  if (d < sy) return { x: x + w, y: y + r + d, nx: 1, ny: 0 };
+  d -= sy;
+  if (d < arc) return corner(x + w - r, y + h - r, 0);
+  d -= arc;
+  if (d < sx) return { x: x + w - r - d, y: y + h, nx: 0, ny: 1 };
+  d -= sx;
+  if (d < arc) return corner(x + r, y + h - r, Math.PI / 2);
+  d -= arc;
+  if (d < sy) return { x, y: y + h - r - d, nx: -1, ny: 0 };
+  d -= sy;
+  return corner(x + r, y + r, Math.PI);
+}
+
+export function computeLayout(viewport: Viewport, level: Level): Layout {
+  const pad = Math.min(viewport.width, viewport.height) * 0.04;
+  const areaY = HUD_HEIGHT + (level.rules.fillOrder ? ORDER_STRIP_HEIGHT : 0);
+  const areaH = viewport.height - areaY;
+
+  // Containers stick out of the loop by a depth proportional to the block size, and the block
+  // size follows from the loop perimeter: solve both at once.
+  const maxCapacity = Math.max(1, ...level.containers.map((c) => c.capacity));
+  // Key badges and the fill-order star sit past the outer end of a container.
+  const marked = level.rules.fillOrder || level.containers.some((c) => c.hidesKey !== null);
+  const depth = CONTAINER_GAP + SLOT_RATIO * (maxCapacity + (marked ? 1.3 : 0));
+  const innerW = Math.max(viewport.width - 2 * pad, 1);
+  const innerH = Math.max(areaH - 2 * pad, 1);
+  const inner = Math.min(innerW, innerH);
+  const fill = 0.86;
+  const basePerimeter = 2 * (innerW + innerH) - CORNER_LOSS * CORNER_RATIO * inner;
+  const perimeterPerBlock = depth * (8 - 2 * CORNER_LOSS * CORNER_RATIO);
+  const blockSize = Math.min(
+    (fill * basePerimeter) / (level.beltSize + fill * perimeterPerBlock),
+    inner / (2 * depth + 2),
+    MAX_BLOCK,
+  );
+
+  // The loop is only as long as its cells need, so a belt with free room always shows it.
+  const maxW = innerW - 2 * depth * blockSize;
+  const maxH = innerH - 2 * depth * blockSize;
+  const maxPerimeter = 2 * (maxW + maxH) - CORNER_LOSS * CORNER_RATIO * Math.min(maxW, maxH);
+  const target = Math.min(maxPerimeter, (level.beltSize * blockSize) / fill);
+  // The short side keeps a few blocks of width so the loop does not collapse into a solid bar;
+  // the long side then gives the perimeter the cells need.
+  const shortMax = Math.min(maxW, maxH);
+  const short = Math.min(shortMax, Math.max((shortMax * target) / maxPerimeter, blockSize * 2.6));
+  const long = Math.min(
+    Math.max(maxW, maxH),
+    Math.max(short, (target + CORNER_LOSS * CORNER_RATIO * short) / 2 - short),
+  );
+  const loopW = maxW >= maxH ? long : short;
+  const loopH = maxW >= maxH ? short : long;
+  const loop: Loop = {
+    x: (viewport.width - loopW) / 2,
+    y: areaY + (areaH - loopH) / 2,
+    w: loopW,
+    h: loopH,
+    r: Math.min(loopW, loopH) * CORNER_RATIO,
+  };
+
+  const step = perimeter(loop) / level.beltSize;
+  const beltPoint = (cell: number): LoopPoint => pointOnLoop(loop, cell * step);
+  const slotSize = blockSize * SLOT_RATIO;
+
+  return {
+    blockSize,
+    slotSize,
+    loop,
+    beltPoint,
+    containerBlock: ({ cell, capacity }, index) => {
+      const p = beltPoint(cell);
+      const distance = blockSize * CONTAINER_GAP + slotSize * (capacity - index - 0.5);
+      return { x: p.x + p.nx * distance, y: p.y + p.ny * distance };
+    },
+  };
+}
+
+export interface BlockHit {
+  container: number;
+  /** Index of the block in its container, 0 being the bottom. */
+  index: number;
+}
+
+export function hitContainerBlock(layout: Layout, containers: Container[], point: Point): BlockHit | null {
+  // Targets are slightly larger than the blocks; where they overlap, the closest block wins.
+  const reach = layout.slotSize * 0.6;
+  let best: BlockHit | null = null;
+  let bestDistance = Infinity;
+  for (const [c, container] of containers.entries()) {
+    for (let index = 0; index < container.blocks.length; index++) {
+      const center = layout.containerBlock(container, index);
+      const distance = Math.max(Math.abs(point.x - center.x), Math.abs(point.y - center.y));
+      if (distance <= reach && distance < bestDistance) {
+        best = { container: c, index };
+        bestDistance = distance;
+      }
+    }
+  }
+  return best;
+}

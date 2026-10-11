@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Looper</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #14161c;
+      }
+      canvas {
+        display: block;
+        width: 100vw;
+        height: 100dvh;
+        touch-action: none;
+      }
+      button,
+      input {
+        font: inherit;
+      }
+      .config-toggle,
+      .config-panel {
+        position: fixed;
+        top: 6px;
+        right: 8px;
+        font: 13px system-ui, sans-serif;
+        color: #e8eaf0;
+      }
+      .config-toggle,
+      .config-panel button {
+        padding: 3px 10px;
+        border: 1px solid #3d4354;
+        border-radius: 6px;
+        background: #232733;
+        color: inherit;
+        cursor: pointer;
+      }
+      .config-panel {
+        top: 36px;
+        box-sizing: border-box;
+        width: min(340px, calc(100vw - 16px));
+        max-height: calc(100dvh - 44px);
+        overflow-y: auto;
+        padding: 12px 14px;
+        border: 1px solid #3d4354;
+        border-radius: 10px;
+        background: #1b1e27;
+        box-shadow: 0 8px 30px rgb(0 0 0 / 50%);
+      }
+      .config-panel[hidden] {
+        display: none;
+      }
+      .config-panel h2 {
+        margin: 0 0 8px;
+        font-size: 15px;
+      }
+      .config-panel h3 {
+        margin: 12px 0 4px;
+        font-size: 11px;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+        color: #9aa0b4;
+      }
+      .config-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 3px 0;
+      }
+      .config-label small {
+        display: block;
+        color: #7a8092;
+      }
+      .config-row input[type='number'] {
+        width: 64px;
+        padding: 3px 6px;
+        border: 1px solid #3d4354;
+        border-radius: 6px;
+        background: #14161c;
+        color: inherit;
+      }
+      .config-row input[type='checkbox'] {
+        width: 18px;
+        height: 18px;
+      }
+      .config-actions {
+        display: flex;
+        gap: 6px;
+        margin-top: 12px;
+      }
+      .config-panel button.primary {
+        border-color: #42a5f5;
+        background: #1f4a75;
+      }
+      .config-error {
+        min-height: 1em;
+        margin: 8px 0 0;
+        color: #ff8a80;
+      }
+      .config-keys {
+        margin: 10px 0 0;
+        color: #7a8092;
+      }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
