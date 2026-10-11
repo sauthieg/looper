@@ -44,8 +44,6 @@ export interface Rules {
   maxLaps: number;
   /** Most blocks allowed on the belt at once, even if it has more cells; 0 for no limit. */
   beltLimit: number;
-  /** A pick may only take blocks of one color. */
-  sameColorPicks: boolean;
   /** Share of the blocks below the top ones that start with their color hidden; 0 for none. */
   hiddenRatio: number;
   /** Containers must be filled color by color, in the level's order. */

@@ -29,7 +29,7 @@ const ticks = (state: GameState, count: number): void => {
 
 describe('pick', () => {
   it('requires enough room on the belt for the whole group', () => {
-    const state = createGame(level([box(0, [0, 1, 2, 3])], 3));
+    const state = createGame(level([box(0, [5, 5, 5, 5], 5)], 3));
     expect(canPick(state, 0, 3)).toBe(true);
     expect(canPick(state, 0, 4)).toBe(false);
     expect(pick(state, 0, 2)).toBe(true);
@@ -45,11 +45,19 @@ describe('pick', () => {
     expect(canPick(state, 1, 1)).toBe(false);
   });
 
+  it('may not mix colors: the top block, alone or with the same color directly under it', () => {
+    const state = createGame(level([box(0, [1, 0, 1, 1])]));
+    expect(canPick(state, 0, 1)).toBe(true);
+    expect(canPick(state, 0, 2)).toBe(true);
+    expect(canPick(state, 0, 3)).toBe(false);
+    expect(canPick(state, 0, 4)).toBe(false);
+  });
+
   it('takes blocks from the top and counts one pick per group', () => {
-    const state = createGame(level([box(0, [0, 1, 2, 3])]));
+    const state = createGame(level([box(0, [0, 1, 3, 3])]));
     pick(state, 0, 2);
     expect(state.containers[0]?.blocks).toEqual([0, 1]);
-    expect(state.containers[0]?.leaving.map((b) => b.color)).toEqual([3, 2]);
+    expect(state.containers[0]?.leaving.map((b) => b.color)).toEqual([3, 3]);
     expect(state.picks).toBe(1);
   });
 });
@@ -64,11 +72,11 @@ describe('tick', () => {
     expect(colors(state)).toEqual([null, null, null, 1, null, null]);
   });
 
-  it('inserts a group as contiguous blocks, top block leading', () => {
-    const state = createGame(level([box(0, [9, 0, 1, 2])]));
+  it('inserts a group as contiguous blocks', () => {
+    const state = createGame(level([box(0, [9, 1, 1, 1])]));
     pick(state, 0, 3);
     ticks(state, 3);
-    expect(colors(state)).toEqual([0, 1, 2, null, null, null]);
+    expect(colors(state)).toEqual([1, 1, 1, null, null, null]);
   });
 
   it('holds back arriving blocks until the whole group is on the belt', () => {
@@ -108,16 +116,20 @@ describe('tick', () => {
 
   it('sorts a block into a container whose top block matches and lets others through', () => {
     const state = createGame(level([box(0, [9, 2, 1]), box(2, [1], 2)]));
-    pick(state, 0, 2);
-    ticks(state, 5);
+    pick(state, 0, 1);
+    tick(state);
+    pick(state, 0, 1);
+    ticks(state, 4);
     expect(state.containers[1]?.blocks).toEqual([1, 1]);
     expect(colors(state)).toEqual([null, null, null, 2, null, null]);
   });
 
   it('lets the first color claim an empty container', () => {
     const state = createGame(level([box(0, [9, 2, 1]), box(2, [], 2)]));
-    pick(state, 0, 2);
-    ticks(state, 12);
+    pick(state, 0, 1);
+    tick(state);
+    pick(state, 0, 1);
+    ticks(state, 11);
     expect(state.containers[1]?.blocks).toEqual([1]);
     expect(colors(state).filter((c) => c !== null)).toEqual([2]);
   });
@@ -174,16 +186,10 @@ describe('optional rules', () => {
   });
 
   it('belt limit: caps the blocks on the belt below its number of cells', () => {
-    const state = createGame(level([box(0, [0, 1, 2, 3])], 6, { beltLimit: 2 }));
+    const state = createGame(level([box(0, [5, 5, 5, 5], 5)], 6, { beltLimit: 2 }));
     expect(canPick(state, 0, 3)).toBe(false);
     expect(pick(state, 0, 2)).toBe(true);
     expect(canPick(state, 0, 1)).toBe(false);
-  });
-
-  it('same-color picks: a group may not mix colors', () => {
-    const state = createGame(level([box(0, [0, 1, 1])], 6, { sameColorPicks: true }));
-    expect(canPick(state, 0, 2)).toBe(true);
-    expect(canPick(state, 0, 3)).toBe(false);
   });
 
   it('hidden blocks: never the top one, and a block shows once it is uncovered', () => {
@@ -239,7 +245,9 @@ describe('optional rules', () => {
   it('color sequences: a container is rebuilt in its expected order', () => {
     // [0, 1] has to become [1, 0]: both blocks go out, and only come back in the right order.
     const state = createGame(level([box(0, [0, 1], 2, { pattern: [1, 0] })]));
-    pick(state, 0, 2);
+    pick(state, 0, 1);
+    tick(state);
+    pick(state, 0, 1);
     ticks(state, 20);
     expect(state.containers.map((c) => c.blocks)).toEqual([[1, 0]]);
     expect(state.status).toBe('won');

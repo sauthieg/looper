@@ -17,6 +17,10 @@ export interface ConfigPanelOptions {
   current(): { tuning: Tuning; seed: number; sample: number | null; position: Position };
   /** Starts a level with these settings; returns a message if they cannot be used. */
   apply(tuning: Tuning, seed: number): string | null;
+  /** Names of the campaign stages, in order. */
+  stages: string[];
+  /** Plays the campaign: from the first level of a stage, or where the player left it if null. */
+  campaign(stage: number | null): void;
 }
 
 export interface ConfigPanel {
@@ -80,6 +84,17 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   };
 
   panel.append(el('h2', '', 'Settings'));
+
+  // Campaign: resume it, or start again from any stage.
+  panel.append(el('h3', '', 'Campaign'));
+  const stage = el('select');
+  stage.append(new Option('Continue where I left off', ''));
+  options.stages.forEach((name, i) => stage.append(new Option(`Stage ${i + 1}: ${name}`, String(i))));
+  const play = el('button', '', 'Play');
+  play.type = 'button';
+  const campaignRow = el('div', 'config-share');
+  campaignRow.append(stage, play);
+  panel.append(campaignRow, el('h3', '', 'Free play'));
   const seed = el('input');
   seed.type = 'number';
   seed.step = '1';
@@ -168,6 +183,10 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   toggle.addEventListener('click', () => setOpen(!opened));
   close.addEventListener('click', () => setOpen(false));
   defaults.addEventListener('click', () => fill(defaultTuning));
+  play.addEventListener('click', () => {
+    options.campaign(stage.value === '' ? null : Number(stage.value));
+    setOpen(false);
+  });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const values: Record<string, unknown> = {};

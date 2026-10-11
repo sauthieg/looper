@@ -15,6 +15,8 @@ export interface Scene {
   hud: string;
   /** Clock for pulsing highlights, in milliseconds. */
   time: number;
+  /** A message shown over the board until the next tap. */
+  card: { title: string; text: string } | null;
 }
 
 const PALETTE = ['#e5484d', '#3e8ef7', '#46b55a', '#f5c518', '#9b5de5', '#25c2d6', '#e8e4dc', '#ff7ab6'];
@@ -378,6 +380,37 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
         ctx.stroke();
       }
     });
+  }
+
+  if (scene.card) {
+    // A message card: title, then the text wrapped to a comfortable width.
+    const unit = Math.min(viewport.width, viewport.height);
+    const size = Math.max(Math.round(unit / 30), 15);
+    const width = Math.min(viewport.width - 48, size * 26);
+    ctx.fillStyle = 'rgba(10, 11, 15, 0.82)';
+    ctx.fillRect(0, 0, viewport.width, viewport.height);
+    ctx.font = `${size}px system-ui, sans-serif`;
+    const lines: string[] = [];
+    let line = '';
+    for (const word of scene.card.text.split(' ')) {
+      const longer = line ? `${line} ${word}` : word;
+      if (line && ctx.measureText(longer).width > width) {
+        lines.push(line);
+        line = word;
+      } else {
+        line = longer;
+      }
+    }
+    lines.push(line);
+
+    const top = viewport.height / 2 - (lines.length * size * 1.4) / 2;
+    label(ctx, scene.card.title, viewport.width / 2, top - size * 2.2, size * 1.7, TEXT);
+    ctx.font = `${size}px system-ui, sans-serif`;
+    ctx.fillStyle = TEXT;
+    lines.forEach((text, i) => ctx.fillText(text, viewport.width / 2, top + i * size * 1.4));
+    ctx.fillStyle = TEXT_DIM;
+    ctx.fillText('Tap to continue', viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
+    return;
   }
 
   if (state.status !== 'playing') {

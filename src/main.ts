@@ -1,3 +1,6 @@
+import { rate, type Rating } from './core/bot';
+import { stages, type Stage } from './core/campaign';
+import { stageSeeds } from './core/campaign.levels';
 import { canPick, createGame, pick, tick } from './core/game';
 import { generateLevel } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
@@ -7,7 +10,7 @@ import { attachPointer } from './input/pointer';
 import { createSurface } from './render/canvas';
 import { draw } from './render/draw';
 import { computeLayout, hitContainerBlock, type BlockHit, type Point } from './render/layout';
-import { loadSettings, saveSettings } from './storage/storage';
+import { loadSave, loadSettings, saveSettings, writeSave } from './storage/storage';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from './tuning';
 import { createConfigPanel, readPosition, type Move } from './ui/config';
 
@@ -27,7 +30,6 @@ const intParam = (name: string): number | null => {
 const rulesOf = (t: Tuning): Rules => ({
   maxLaps: t.maxLaps,
   beltLimit: t.beltLimit,
-  sameColorPicks: t.sameColorPicks,
   hiddenRatio: t.hiddenBlocks ? t.hiddenRatio : 0,
   fillOrder: t.fillOrder,
   surpriseEvery: t.surpriseEvery,
@@ -42,6 +44,49 @@ let hoverPoint: Point | null = null;
 /** Last pick that was not allowed, flashed for a moment so the tap is not silently ignored. */
 let refused: { hit: BlockHit; until: number } | null = null;
 const REFUSAL_FLASH_MS = 450;
+/** How many seeds in a row may be stepped over when looking for a winnable level. */
+const SKIP_LIMIT = 25;
+
+/** The settings of a campaign stage, in the same form as the ones from the settings panel. */
+const tuningOfStage = (stage: Stage, base: Tuning): Tuning => ({
+  ...base,
+  ...stage.params,
+  ...stage.rules,
+  hiddenBlocks: stage.rules.hiddenRatio > 0,
+  hiddenRatio: stage.rules.hiddenRatio || base.hiddenRatio,
+});
+
+/**
+ * Campaign or free play. A plain address plays the campaign from where the player left off;
+ * any level or setting in the address (`?seed=`, `?colors=`, ...) means free play instead.
+ * `?stage=2&level=3` jumps into the campaign.
+ */
+const explicit = ['seed', 'sample', 'at', ...tuningFields.map((field) => field.key)].some((key) => params.has(key));
+let campaign: { stage: number; level: number } | null = null;
+/** A message shown over the board until the next tap: a stage's introduction, or the end. */
+let card: { title: string; text: string } | null = null;
+
+/** Points the game at a campaign level: its stage settings and the seed chosen for it. */
+function aimAtCampaign(stage: number, levelIndex: number): void {
+  const s = Math.min(Math.max(stage, 0), stages.length - 1);
+  const seeds = stageSeeds[s] ?? [];
+  const l = Math.min(Math.max(levelIndex, 0), Math.max(seeds.length - 1, 0));
+  const entered = stages[s];
+  if (!entered) return;
+  campaign = { stage: s, level: l };
+  tuning = tuningOfStage(entered, tuning);
+  seed = seeds[l] ?? 1;
+  sample = null;
+  card = l === 0 ? { title: `Stage ${s + 1}: ${entered.name}`, text: entered.intro } : null;
+}
+
+if (!explicit) {
+  const saved = loadSave();
+  const stage = intParam('stage');
+  const levelNumber = intParam('level');
+  if (stage === null) aimAtCampaign(saved.stage, saved.level);
+  else aimAtCampaign(stage - 1, (levelNumber ?? 1) - 1);
+}
 
 const samples = (): Level[] => sampleLevels(rulesOf(tuning));
 const buildLevel = (): Level =>
@@ -60,6 +105,8 @@ try {
   tuning = defaultTuning;
   level = buildLevel();
 }
+/** How hard the current level is for the automatic players; measured once per level. */
+let rating: Rating = rate(level);
 let state = createGame(level);
 let previousCells = snapshot(state);
 let accumulator = 0;
@@ -105,18 +152,53 @@ function forgetPosition(): void {
   params.delete('replay');
 }
 
+/** Moves to a campaign level, remembers it as the player's progress, and starts it. */
+function playCampaign(stage: number, levelIndex: number): void {
+  aimAtCampaign(stage, levelIndex);
+  if (campaign) writeSave(campaign);
+  history.replaceState(null, '', location.pathname);
+  for (const key of [...params.keys()]) params.delete(key);
+  level = buildLevel();
+  rating = rate(level);
+  restart();
+}
+
+/** The campaign level `delta` steps away, running on into the neighboring stages. */
+function campaignStep(from: { stage: number; level: number }, delta: number): { stage: number; level: number } | null {
+  const level = from.level + delta;
+  if (level >= 0 && level < (stageSeeds[from.stage] ?? []).length) return { stage: from.stage, level };
+  const stage = from.stage + Math.sign(delta);
+  if (stage < 0 || stage >= stages.length) return null;
+  return { stage, level: delta > 0 ? 0 : (stageSeeds[stage] ?? []).length - 1 };
+}
+
 function changeLevel(delta: number): void {
+  if (campaign) {
+    const next = campaignStep(campaign, delta);
+    if (next) return playCampaign(next.stage, next.level);
+    if (delta > 0) {
+      card = { title: 'Campaign complete', text: 'You have cleared every stage. Open Settings to build your own levels.' };
+    }
+    return restart();
+  }
   const count = samples().length;
   if (sample !== null && sample < count) {
     sample = (sample + delta + count) % count;
     params.set('sample', String(sample));
+    level = buildLevel();
+    rating = rate(level);
   } else {
-    seed += delta;
+    // Generated levels are not all winnable: step over the seeds no automatic player could win.
+    for (let tries = 0; tries < SKIP_LIMIT; tries++) {
+      seed += delta;
+      level = buildLevel();
+      rating = rate(level);
+      if (rating.winnable) break;
+    }
     params.set('seed', String(seed));
   }
   forgetPosition();
   history.replaceState(null, '', `?${params}`);
-  level = buildLevel();
   restart();
 }
 
@@ -134,6 +216,8 @@ const panel = createConfigPanel({
     } catch (error) {
       return error instanceof Error ? error.message : 'These settings cannot make a level';
     }
+    campaign = null;
+    card = null;
     tuning = next;
     seed = nextSeed;
     sample = null;
@@ -145,14 +229,25 @@ const panel = createConfigPanel({
     params.set('seed', String(seed));
     history.replaceState(null, '', `?${params}`);
     level = generated;
+    rating = rate(level);
     restart();
     return null;
+  },
+  stages: stages.map((stage) => stage.name),
+  campaign(stage) {
+    const saved = loadSave();
+    if (stage === null) playCampaign(saved.stage, saved.level);
+    else playCampaign(stage, 0);
   },
 });
 
 attachPointer(canvas, {
   onTap(point) {
     if (panel.isOpen()) return;
+    if (card) {
+      card = null;
+      return;
+    }
     if (state.status === 'won') return changeLevel(1);
     if (state.status === 'lost') return restart();
     const hit = hitContainerBlock(computeLayout(viewport, level), state.containers, point);
@@ -194,7 +289,7 @@ function frame(now: number): void {
   // Fixed-step simulation; long gaps (background tab) are not replayed.
   const elapsed = Math.min((now - last) / 1000, 0.25);
   last = now;
-  if (!paused && !panel.isOpen()) {
+  if (!paused && !panel.isOpen() && !card) {
     accumulator += elapsed * tuning.ticksPerSecond * speed;
     while (accumulator >= 1) {
       previousCells = snapshot(state);
@@ -210,7 +305,15 @@ function frame(now: number): void {
     (hoverPoint && state.status === 'playing' ? hitContainerBlock(layout, state.containers, hoverPoint) : null);
   const hovered = hover ? state.containers[hover.container] : undefined;
   const capacity = beltCapacity(state);
-  const name = sample !== null && sample < samples().length ? `Sample ${sample}` : `Seed ${seed}`;
+  const botWins = rating.wins.random + rating.wins.sensible + rating.wins.greedy;
+  const difficulty = `${rating.label} (bots won ${botWins}/${rating.playouts * 3})`;
+  const stage = campaign ? stages[campaign.stage] : undefined;
+  const name =
+    campaign && stage
+      ? `Stage ${campaign.stage + 1}/${stages.length} · ${stage.name} · Level ${campaign.level + 1}/${(stageSeeds[campaign.stage] ?? []).length}`
+      : sample !== null && sample < samples().length
+        ? `Sample ${sample}`
+        : `Seed ${seed}`;
 
   draw(ctx, viewport, {
     state,
@@ -220,7 +323,8 @@ function frame(now: number): void {
     hover,
     hoverLegal: !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index),
     time: now,
-    hud: `${name} · Picks ${state.picks} · Belt ${capacity - freeCells(state)}/${capacity}${paused ? ' · Paused' : ''}${speed === 1 ? '' : ` · x${speed.toFixed(2)}`}`,
+    card,
+    hud: `${name} · ${difficulty} · Picks ${state.picks} · Belt ${capacity - freeCells(state)}/${capacity}${paused ? ' · Paused' : ''}${speed === 1 ? '' : ` · x${speed.toFixed(2)}`}`,
   });
   requestAnimationFrame(frame);
 }

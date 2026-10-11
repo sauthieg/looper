@@ -1,18 +1,20 @@
 const KEY = 'looper:save';
 
+/** How far the player is in the campaign: the level to play next. */
 export interface SaveData {
+  stage: number;
   level: number;
-  /** Best (lowest) number of picks per level. */
-  best: Record<number, number>;
 }
 
-const DEFAULT_SAVE: SaveData = { level: 1, best: {} };
+const DEFAULT_SAVE: SaveData = { stage: 0, level: 0 };
 
 // localStorage can throw (private mode, blocked site data); the game must run without it.
 export function loadSave(): SaveData {
   try {
     const raw = localStorage.getItem(KEY);
-    return raw ? { ...DEFAULT_SAVE, ...(JSON.parse(raw) as Partial<SaveData>) } : DEFAULT_SAVE;
+    const saved = raw ? (JSON.parse(raw) as Partial<SaveData>) : {};
+    const whole = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+    return whole(saved.stage) && whole(saved.level) ? { stage: saved.stage, level: saved.level } : DEFAULT_SAVE;
   } catch {
     return DEFAULT_SAVE;
   }

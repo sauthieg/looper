@@ -3,7 +3,7 @@
 Single-page web puzzle game: sort colored blocks by sending them around a looping conveyor belt.
 Inspired by [Loop Sort](https://play.google.com/store/apps/details?id=com.Garawell.LoopSort), without the truck mechanic.
 
-Status: **PoC, playable, in playtest.** The full loop works (pick, belt, auto-sort, win/lose) with rough visuals, a set of switchable constraints and a settings panel. Not built yet: solvability guarantee, difficulty curve, progression and saves wired in, animations, audio, deploy. Rules may still change from playtesting. Update this file as decisions become facts.
+Status: **PoC, playable, in playtest, with a first campaign.** The full loop works (pick, belt, auto-sort, win/lose) with rough visuals, a set of switchable constraints and a settings panel. Not built yet: solvability guarantee, difficulty curve, progression and saves wired in, animations, audio, deploy. Rules may still change from playtesting. Update this file as decisions become facts.
 
 Implementation plan: `~/.claude/plans/propose-me-an-implementation-stateless-mochi.md` (milestones 1 to 3 done).
 
@@ -14,22 +14,21 @@ Base game:
 - **Containers**: a fixed set along the belt, each with a fixed capacity. All blocks start inside them, unsorted. There is no other supply of blocks. Two kinds:
   - **Uncolored**: accepts any color while empty; otherwise only the color of its top block.
   - **Reserved**: for one color. It may start holding other colors; it accepts its own color only, and only when empty or when its top block already has that color.
-- **Pick**: the player takes blocks out of a container from the top only: the top block, or the top N consecutive blocks. The picked blocks may have different colors.
+- **Pick**: the player takes blocks out of a container from the top only: the top block, alone or with the blocks of the same color directly under it. A pick never mixes colors.
 - **Belt**: a closed loop of cells. Blocks on it circulate continuously. It holds one block per cell.
-- **Placing a pick**: only allowed if the belt has room for all N blocks. They enter the belt next to their container as one contiguous group, top block first; the conveyor holds back the blocks arriving there until the whole group is on the belt.
+- **Placing a pick**: only allowed if the belt has room for all the picked blocks. They enter the belt next to their container as one contiguous group; the conveyor holds back the blocks arriving there until the whole group is on the belt.
 - **Auto-sort**: when a block passes a container that accepts its color and has room, it moves in automatically. The player never sorts by hand. A picked block ignores its own container while leaving, but can re-enter it after a lap.
 - **Win**: nothing on the belt; every reserved container is full of its own color, and every uncolored container is either empty or full of a single color.
 - **Lose**: belt overflow, i.e. no pick is possible and nothing on the belt can be sorted anywhere.
 
 ### Optional constraints
 
-The base game is too easy on its own (emptying whole containers wins without thinking), so difficulty comes from constraints that are **each switchable on their own**, to be tried and evaluated. Keep every new constraint a separate setting; never hard-wire one.
+The base game is too easy on its own, so difficulty comes from constraints that are **each switchable on their own**, to be tried and evaluated. Keep every new constraint a separate setting; never hard-wire one.
 
 Rules (`Rules` in `src/core/types.ts`):
 
 - `maxLaps` (on by default, 4): a block that goes around the belt that many times without being sorted loses the game ("Too many laps"). Each block on the belt shows its laps left.
 - `beltLimit`: at most that many blocks on the belt, even if it has more cells. The HUD shows used/allowed.
-- `sameColorPicks`: a pick may only take blocks of one color.
 - `hiddenRatio` (setting `hiddenBlocks` switches it, default share 0.3): that share of the blocks below the top ones start with their color hidden; a block shows once it is uncovered. Top blocks are never hidden. A container holding a hidden block is never complete, so it cannot win and its last place is never held back by the fill order: it has to be dug down to that block first.
 - `fillOrder`: the **reserved containers** must be filled in the level's order (one entry per reserved color). While one of them is still to be filled, the next in the order is the only container of any kind that may be completed: the block that would complete any other container (uncolored, reserved, or sequence) is refused and keeps riding. Once all reserved containers are filled, everything is free. Shown as: a strip of the ordered colors at the top; a pulsing band and a star on the one container to fill now, kept until it is filled; a red no-entry sign in the last free place of every other container that is one block from completion. No numbers on containers. With no reserved container the rule does nothing, so it needs `coloredRatio` above 0.
 - `surpriseEvery`: every N belt steps, a filled container is emptied back onto the belt, if the belt has room.
@@ -41,7 +40,7 @@ Level shape (`GeneratorParams` in `src/core/generator.ts`):
 - Locked containers are extra containers that give and take nothing while locked. Each hides a few blocks, taken from the open containers, whose colors only show once it opens; so every lock has to be opened to win.
 - `keyLocks`: each is locked until its own key reaches it. Keys are distinct (a letter and a metal shared with their lock); a key lies under the blocks of an open container, is released onto the belt when that container is emptied, and passes every lock but its own.
 
-Rejected after playtesting, do not bring back: locks that open when a neighboring container is filled, one-sided or two-sided (judged a key lock in disguise); a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
+Rejected after playtesting, do not bring back: picks mixing several colors, even as an option (emptying whole containers made everything too easy); locks that open when a neighboring container is filled, one-sided or two-sided (judged a key lock in disguise); a hidden belt capacity (now only as the explicit `beltLimit`), and separate source/target containers with targets opening in sequence (reduced the game to tapping the highlighted color).
 
 ### Simulation model
 
@@ -78,7 +77,7 @@ Hard separation between game logic and everything else:
 - `src/render/`: Canvas 2D drawing and animation. Reads core state, never mutates it.
 - `src/input/`: Pointer Events (mouse + touch through one code path), translated into core actions.
 - `src/audio/`: Web Audio sound effects (place, sort, container full, win, game over).
-- `src/storage/`: `localStorage` persistence (settings; later current level and best scores).
+- `src/storage/`: `localStorage` persistence (settings, campaign progress).
 - `src/ui/`: plain DOM over the canvas (settings panel).
 
 Only `src/core/` should survive a move to another rendering framework untouched.
@@ -87,8 +86,26 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 
 - Procedurally generated from a **seed**; the same seed and settings always produce the same level.
 - Generator (`src/core/generator.ts`): one full container of shuffled blocks per color, plus a few empty containers; some containers are reserved for a color that fills them exactly. Each lock adds a locked container on top of the open empty ones, so the belt needs a cell for every container: colors + empty + locks.
-- Generated levels should be **solvable**. **Not done yet**: the generator only guarantees that a winning arrangement exists on paper, so some seeds may be unwinnable, more so with constraints on. A solver has to model the constraints and the lap limit.
-- Difficulty should rise with level number, by turning constraints on and tightening the shape. **Not done yet.**
+- The generator only guarantees that a winning arrangement exists on paper, so some seeds are unwinnable, more so with constraints on. Winnability and difficulty are measured afterwards by automatic players: see Difficulty.
+
+## Difficulty
+
+- `src/core/bot.ts` measures a level by letting automatic players play the **real game**, with exactly the rules that level comes with, so every current and future constraint is covered without extra modelling. `rate(level)` is deterministic and takes a few tens of milliseconds.
+- Three players, from careless to careful: `random` (any allowed pick), `sensible` (only picks whose blocks all have somewhere to go), `greedy` (weighs where each block lands, avoids undoing finished work). They are patient: they wait for the belt to settle before each pick.
+- The rating gives the wins per player, whether any of them won (`winnable`), the fewest picks among the wins, and a `difficulty` from 0 to 1 where careful players weigh more. It is shown next to the seed.
+- A win proves the level is winnable. **No win does not prove it is impossible**: the players are weak on some constraints, the fill order in particular.
+- Next/previous level steps over seeds where no player won. A seed chosen explicitly in the settings is played anyway and shows "No win found".
+- `rankByDifficulty` rates a batch of levels and returns the winnable ones, easiest first: the building block for progression.
+
+## Campaign
+
+- Difficulty rises gradually and each stage introduces **one** mechanism, earlier ones coming back a few at a time rather than all at once. A level is always rated with its own options, never with everything on.
+- `src/core/campaign.ts` lists the stages as data: name, one-sentence introduction, generator settings, rules. Ten stages: the belt, reserved containers, lap limit, tighter belt, hidden blocks, a mix with one empty container, lock and key, sequences, fill order, everything.
+- Each stage has up to 7 levels. `selectSeeds` takes 80 candidate seeds, keeps those that actually show the stage's mechanism (`fitsStage`: enough reserved containers, since the generator leaves reserving to chance), rates them with the automatic players, keeps the winnable ones, drops the hardest fifth, and spreads the levels from easiest to hardest.
+- That takes about 30 seconds, so the result is stored in `src/core/campaign.levels.ts`, a **generated file**: run `npm run campaign` to rebuild it after changing a stage, the generator, the rules or the automatic players. A test checks that the stored levels are still winnable and in rising order, and fails when the file is stale.
+- A plain address plays the campaign from the saved progress; `?stage=2&level=3` jumps to a level. Any level or setting in the address (`?seed=`, `?colors=`, ...), or applying the settings panel, means free play. The panel's Campaign section resumes the campaign or restarts it from any stage.
+- The first level of a stage opens on a card with the stage's introduction. Winning moves to the next level; progress is saved in `localStorage`.
+- Not done: varied sizes, belt limit and surprise dump are in no stage yet.
 
 ## Layout and input
 
@@ -104,6 +121,7 @@ Requires Node >= 22.12.
 - `npm test`: unit tests (Vitest, single run); `npm run test:watch` to watch
 - `npm run typecheck`: `tsc --noEmit`
 - `npm run build`: typecheck, then static build to `dist/`
+- `npm run campaign`: choose the campaign levels again and rewrite `src/core/campaign.levels.ts` (about 30 seconds)
 
 ## Testing
 

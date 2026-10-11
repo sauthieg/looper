@@ -55,7 +55,8 @@ export function canPick(state: GameState, containerIndex: number, count: number)
     return false;
   }
   const top = container.blocks.at(-1);
-  return !state.rules.sameColorPicks || container.blocks.slice(-count).every((color) => color === top);
+  // A pick is the top block, alone or with the blocks of the same color directly under it.
+  return container.blocks.slice(-count).every((color) => color === top);
 }
 
 /** Sends the top `count` blocks of a container to the belt, top block first. */
