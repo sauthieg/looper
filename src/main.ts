@@ -2,10 +2,11 @@ import { rate, type Rating } from './core/bot';
 import { STAGE_LENGTH, stages, starsFor, type Stage } from './core/campaign';
 import { stageLevels } from './core/campaign.levels';
 import { canPick, createGame, pick, tick } from './core/game';
-import { generateLevel } from './core/generator';
+import { generateLevel, TooManyContainers } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
 import { beltCapacity, freeCells } from './core/rules';
 import type { GameState, Level, Rules } from './core/types';
+import { t } from './i18n';
 import { attachPointer } from './input/pointer';
 import { createSurface } from './render/canvas';
 import { draw } from './render/draw';
@@ -77,7 +78,8 @@ function aimAtCampaign(stage: number, levelIndex: number): void {
   tuning = tuningOfStage(entered, tuning);
   seed = levels[l]?.seed ?? 1;
   sample = null;
-  card = l === 0 ? { title: `Stage ${s + 1}: ${entered.name}`, text: entered.intro } : null;
+  const text = t.stages[entered.id];
+  card = l === 0 ? { title: t.stageTitle(s + 1, text.name), text: text.intro } : null;
 }
 
 const save = loadSave();
@@ -190,7 +192,7 @@ function changeLevel(delta: number): void {
     const next = campaignStep(campaign, delta);
     if (next) return playCampaign(next.stage, next.level);
     if (delta > 0) {
-      card = { title: 'Campaign complete', text: 'You have cleared every stage. Open Settings to build your own levels.' };
+      card = t.campaignComplete;
     }
     return restart();
   }
@@ -227,7 +229,8 @@ const panel = createConfigPanel({
     try {
       generated = generateLevel(nextSeed, next, rulesOf(next));
     } catch (error) {
-      return error instanceof Error ? error.message : 'These settings cannot make a level';
+      if (error instanceof TooManyContainers) return t.tooManyContainers(error.beltSize, error.containers);
+      return t.cannotMakeLevel;
     }
     campaign = null;
     card = null;
@@ -247,8 +250,13 @@ const panel = createConfigPanel({
     return null;
   },
   campaignInfo: () => ({
-    stages: stages.map((stage, i) => `${stage.name} (${stageStars(i)}/${(stageLevels[i] ?? []).length * 3} stars)`),
-    total: `${stages.reduce((sum, _, i) => sum + stageStars(i), 0)} of ${stages.length * STAGE_LENGTH * 3} stars`,
+    stages: stages.map((stage, i) =>
+      t.stageLine(i + 1, t.stages[stage.id].name, stageStars(i), (stageLevels[i] ?? []).length * 3),
+    ),
+    total: t.totalStars(
+      stages.reduce((sum, _, i) => sum + stageStars(i), 0),
+      stages.length * STAGE_LENGTH * 3,
+    ),
   }),
   campaign(stage) {
     if (stage === null) playCampaign(save.stage, save.level);
@@ -332,14 +340,27 @@ function frame(now: number): void {
   const hovered = hover ? state.containers[hover.container] : undefined;
   const capacity = beltCapacity(state);
   const botWins = rating.wins.random + rating.wins.sensible + rating.wins.greedy;
-  const difficulty = `${rating.label} (bots won ${botWins}/${rating.playouts * 3})`;
   const stage = campaign ? stages[campaign.stage] : undefined;
   const name =
     campaign && stage
-      ? `Stage ${campaign.stage + 1}/${stages.length} · ${stage.name} · Level ${campaign.level + 1}/${(stageLevels[campaign.stage] ?? []).length}`
+      ? t.hudCampaign(
+          campaign.stage + 1,
+          stages.length,
+          t.stages[stage.id].name,
+          campaign.level + 1,
+          (stageLevels[campaign.stage] ?? []).length,
+        )
       : sample !== null && sample < samples().length
-        ? `Sample ${sample}`
-        : `Seed ${seed}`;
+        ? t.hudSample(sample)
+        : t.hudSeed(seed);
+  const hud = [
+    name,
+    t.hudRating(t.grades[rating.grade], botWins, rating.playouts * 3),
+    t.hudPicks(state.picks, target),
+    t.hudBelt(capacity - freeCells(state), capacity),
+    ...(paused ? [t.paused] : []),
+    ...(speed === 1 ? [] : [`x${speed.toFixed(2)}`]),
+  ].join(' · ');
 
   draw(ctx, viewport, {
     state,
@@ -351,7 +372,7 @@ function frame(now: number): void {
     time: now,
     card,
     result,
-    hud: `${name} · ${difficulty} · Picks ${state.picks}${target === undefined ? '' : ` (target ${target})`} · Belt ${capacity - freeCells(state)}/${capacity}${paused ? ' · Paused' : ''}${speed === 1 ? '' : ` · x${speed.toFixed(2)}`}`,
+    hud,
   });
   requestAnimationFrame(frame);
 }

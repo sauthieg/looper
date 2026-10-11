@@ -2,11 +2,22 @@ import { rate, type Rating } from './bot';
 import { generateLevel, type GeneratorParams } from './generator';
 import type { Level, Rules } from './types';
 
+export type StageId =
+  | 'belt'
+  | 'reserved'
+  | 'laps'
+  | 'tighter'
+  | 'hidden'
+  | 'noRoom'
+  | 'keys'
+  | 'sequences'
+  | 'order'
+  | 'everything';
+
 /** A run of levels sharing the same settings, built around one new idea. */
 export interface Stage {
-  name: string;
-  /** One sentence shown before the first level, saying what is new. */
-  intro: string;
+  /** Names the stage; its title and introduction are texts looked up by this. */
+  id: StageId;
   params: GeneratorParams;
   rules: Rules;
   /**
@@ -46,72 +57,62 @@ const free: Rules = {
  */
 export const stages: Stage[] = [
   {
-    name: 'The belt',
-    intro: 'Tap the top block of a container to send it onto the belt, with the same color under it if you like. Blocks sort themselves.',
+    id: 'belt',
     params: { ...shape, colors: 3, capacity: 3, coloredRatio: 0, beltSize: 8 },
     rules: free,
     minReserved: 0,
   },
   {
-    name: 'Reserved containers',
-    intro: 'An outlined container only takes its own color, and must be filled with it.',
+    id: 'reserved',
     params: { ...shape, colors: 4, coloredRatio: 0.5 },
     rules: free,
     minReserved: 2,
   },
   {
-    name: 'Lap limit',
-    intro: 'A block may only ride the belt for a few laps. Give it a home before you release it.',
+    id: 'laps',
     params: { ...shape, colors: 4, coloredRatio: 0.5 },
     rules: { ...free, maxLaps: 6 },
     minReserved: 2,
   },
   {
-    name: 'Tighter belt',
-    intro: 'More colors, fewer laps. Plan two picks ahead.',
+    id: 'tighter',
     params: shape,
     rules: { ...free, maxLaps: 4 },
     minReserved: 0,
   },
   {
-    name: 'Hidden blocks',
-    intro: 'Some blocks only show their color once the block above is removed.',
+    id: 'hidden',
     params: shape,
     rules: { ...free, maxLaps: 4, hiddenRatio: 0.3 },
     minReserved: 0,
   },
   {
-    name: 'No room to spare',
-    intro: 'Everything so far, with a single empty container.',
+    id: 'noRoom',
     // A single empty container is harsh: more laps and fewer reserved containers than the stages before.
     params: { ...shape, emptyContainers: 1 },
     rules: { ...free, maxLaps: 6, hiddenRatio: 0.3 },
     minReserved: 1,
   },
   {
-    name: 'Lock and key',
-    intro: 'A locked container opens when its key reaches it. Empty the container hiding the key.',
+    id: 'keys',
     params: { ...shape, keyLocks: 1, beltSize: 12 },
     rules: { ...free, maxLaps: 4 },
     minReserved: 0,
   },
   {
-    name: 'Sequences',
-    intro: 'Some containers expect colors in a set order, from the far end to the belt.',
+    id: 'sequences',
     params: { ...shape, sequences: 2 },
     rules: { ...free, maxLaps: 4 },
     minReserved: 0,
   },
   {
-    name: 'Fill order',
-    intro: 'Reserved containers must be filled in the order shown. Only the starred one can be completed.',
+    id: 'order',
     params: { ...shape, colors: 4, coloredRatio: 0.5 },
     rules: { ...free, maxLaps: 6, fillOrder: true },
     minReserved: 2,
   },
   {
-    name: 'Everything',
-    intro: 'Locks, sequences and the fill order, all at once.',
+    id: 'everything',
     params: { ...shape, colors: 6, keyLocks: 2, sequences: 2, beltSize: 14 },
     rules: { ...free, maxLaps: 6, fillOrder: true },
     minReserved: 2,

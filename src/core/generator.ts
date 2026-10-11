@@ -21,6 +21,16 @@ export interface GeneratorParams {
   keyLocks: number;
 }
 
+/** The belt needs a cell for every container, and these settings ask for more containers than that. */
+export class TooManyContainers extends Error {
+  constructor(
+    readonly beltSize: number,
+    readonly containers: number,
+  ) {
+    super(`A belt of ${beltSize} cells cannot hold ${containers} containers`);
+  }
+}
+
 function shuffle<T>(items: T[], rng: Rng): T[] {
   for (let i = items.length - 1; i > 0; i--) {
     const j = rng.int(i + 1);
@@ -38,9 +48,7 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
   // One key hides under each full container at most.
   const keyLocks = Math.min(params.keyLocks, params.colors);
   const count = params.colors + params.emptyContainers + keyLocks;
-  if (count > params.beltSize) {
-    throw new Error(`A belt of ${params.beltSize} cells cannot hold ${count} containers`);
-  }
+  if (count > params.beltSize) throw new TooManyContainers(params.beltSize, count);
 
   const palette = Array.from({ length: params.colors }, (_, color) => color);
   const sizes = palette.map(() =>

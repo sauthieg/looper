@@ -26,31 +26,30 @@ export const defaultTuning: Tuning = {
   surpriseEvery: 0,
 };
 
+/** A setting as the panel shows it; its label and hint are texts looked up by key. */
 interface FieldBase {
   key: keyof Tuning;
-  label: string;
-  group: 'Level' | 'Constraints' | 'Pace';
-  hint?: string;
+  group: 'level' | 'constraints' | 'pace';
 }
 export type Field = FieldBase & ({ kind: 'toggle' } | { kind: 'number'; min: number; max: number; step: number });
 
 /** What the settings panel shows, in order. */
 export const tuningFields: Field[] = [
-  { key: 'colors', label: 'Colors', group: 'Level', kind: 'number', min: 2, max: 8, step: 1 },
-  { key: 'capacity', label: 'Blocks per color', group: 'Level', kind: 'number', min: 2, max: 6, step: 1 },
-  { key: 'emptyContainers', label: 'Empty containers', group: 'Level', kind: 'number', min: 1, max: 4, step: 1 },
-  { key: 'coloredRatio', label: 'Reserved containers', group: 'Level', kind: 'number', min: 0, max: 1, step: 0.1, hint: 'share of containers that accept one color only' },
-  { key: 'beltSize', label: 'Belt cells', group: 'Level', kind: 'number', min: 4, max: 24, step: 1 },
-  { key: 'variedSizes', label: 'Varied container sizes', group: 'Level', kind: 'toggle', hint: 'each color fills one size exactly' },
-  { key: 'sequences', label: 'Sequence containers', group: 'Level', kind: 'number', min: 0, max: 8, step: 1, hint: 'containers expecting colors in a set order; 2 or more to mix colors' },
-  { key: 'keyLocks', label: 'Key locks', group: 'Level', kind: 'number', min: 0, max: 3, step: 1, hint: 'extra containers hiding blocks, each opened by its own buried key' },
-  { key: 'maxLaps', label: 'Max laps', group: 'Constraints', kind: 'number', min: 0, max: 12, step: 1, hint: '0 = no limit' },
-  { key: 'beltLimit', label: 'Max blocks on belt', group: 'Constraints', kind: 'number', min: 0, max: 24, step: 1, hint: '0 = as many as cells' },
-  { key: 'hiddenBlocks', label: 'Hidden blocks', group: 'Constraints', kind: 'toggle', hint: 'a color shows when the block above is removed' },
-  { key: 'hiddenRatio', label: 'Hidden share', group: 'Constraints', kind: 'number', min: 0, max: 1, step: 0.1, hint: 'of the blocks below the top ones' },
-  { key: 'fillOrder', label: 'Fill in a given order', group: 'Constraints', kind: 'toggle' },
-  { key: 'surpriseEvery', label: 'Surprise dump every', group: 'Constraints', kind: 'number', min: 0, max: 600, step: 10, hint: 'belt steps; 0 = never' },
-  { key: 'ticksPerSecond', label: 'Belt speed', group: 'Pace', kind: 'number', min: 1, max: 20, step: 0.5, hint: 'cells per second' },
+  { key: 'colors', group: 'level', kind: 'number', min: 2, max: 8, step: 1 },
+  { key: 'capacity', group: 'level', kind: 'number', min: 2, max: 6, step: 1 },
+  { key: 'emptyContainers', group: 'level', kind: 'number', min: 1, max: 4, step: 1 },
+  { key: 'coloredRatio', group: 'level', kind: 'number', min: 0, max: 1, step: 0.1 },
+  { key: 'beltSize', group: 'level', kind: 'number', min: 4, max: 24, step: 1 },
+  { key: 'variedSizes', group: 'level', kind: 'toggle' },
+  { key: 'sequences', group: 'level', kind: 'number', min: 0, max: 8, step: 1 },
+  { key: 'keyLocks', group: 'level', kind: 'number', min: 0, max: 3, step: 1 },
+  { key: 'maxLaps', group: 'constraints', kind: 'number', min: 0, max: 12, step: 1 },
+  { key: 'beltLimit', group: 'constraints', kind: 'number', min: 0, max: 24, step: 1 },
+  { key: 'hiddenBlocks', group: 'constraints', kind: 'toggle' },
+  { key: 'hiddenRatio', group: 'constraints', kind: 'number', min: 0, max: 1, step: 0.1 },
+  { key: 'fillOrder', group: 'constraints', kind: 'toggle' },
+  { key: 'surpriseEvery', group: 'constraints', kind: 'number', min: 0, max: 600, step: 10 },
+  { key: 'ticksPerSecond', group: 'pace', kind: 'number', min: 1, max: 20, step: 0.5 },
 ];
 
 /** Applies overrides (saved settings, URL parameters, form values) on top of a base, ignoring anything invalid. */

@@ -79,6 +79,7 @@ Hard separation between game logic and everything else:
 - `src/audio/`: Web Audio sound effects (place, sort, container full, win, game over).
 - `src/storage/`: `localStorage` persistence (settings, campaign progress and stars).
 - `src/ui/`: plain DOM over the canvas (settings panel).
+- `src/i18n.ts`: the texts, in each language.
 
 Only `src/core/` should survive a move to another rendering framework untouched.
 
@@ -107,6 +108,12 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 - The first level of a stage opens on a card with the stage's introduction. Winning moves to the next level; progress is saved in `localStorage`.
 - **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the careful automatic players win it over 150 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the win screen, and totalled in the settings panel. Free play has no stars.
 - Not done: varied sizes, belt limit and surprise dump are in no stage yet; stars do not gate anything.
+
+## Languages
+
+- English and French. Every text the player reads lives in `src/i18n.ts`, one object per language with the same shape (`Texts`), so a missing translation is a type error. The core never holds readable text: stages and difficulty grades are ids looked up there.
+- The language follows the browser's own locale (`Intl`, the one it formats numbers and dates with), then its list of preferred languages, then English. The locale comes first on purpose: a French browser that lists English first is still shown French. `?lang=en` or `?lang=fr` forces one.
+- French typography: a no-break space before `:`, `!` and `;`.
 
 ## Layout and input
 

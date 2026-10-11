@@ -58,7 +58,7 @@ describe('rate', () => {
 
   it('finds no win where there is none', () => {
     const rating = rate(level([box(0, [0, 1]), box(2, [], 2, 1)]));
-    expect(rating).toMatchObject({ winnable: false, fewestPicks: null, difficulty: 1, label: 'No win found' });
+    expect(rating).toMatchObject({ winnable: false, fewestPicks: null, difficulty: 1, grade: 'noWin' });
   });
 
   it('finds levels harder once a block may only ride the belt for a few laps', () => {

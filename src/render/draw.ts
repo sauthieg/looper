@@ -1,5 +1,6 @@
 import { completionBarred, followsPattern, isComplete, nextInOrder } from '../core/rules';
 import { isKey, keyOf, type Color, type GameState } from '../core/types';
+import { t } from '../i18n';
 import type { Viewport } from './canvas';
 import type { BlockHit, Layout } from './layout';
 
@@ -374,8 +375,8 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     const gap = 8;
     const next = nextInOrder(state);
     const done = new Set(state.containers.filter(isComplete).map((container) => container.blocks[0]));
-    ctx.fillText('Fill order', 12, 43);
-    const start = 12 + ctx.measureText('Fill order').width + 12 + chip / 2;
+    ctx.fillText(t.fillOrder, 12, 43);
+    const start = 12 + ctx.measureText(t.fillOrder).width + 12 + chip / 2;
     state.order.forEach((color, i) => {
       const cx = start + i * (chip + gap);
       ctx.globalAlpha = done.has(color) ? 0.3 : 1;
@@ -417,7 +418,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     ctx.fillStyle = TEXT;
     lines.forEach((text, i) => ctx.fillText(text, viewport.width / 2, top + i * size * 1.4));
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText('Tap to continue', viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
+    ctx.fillText(t.tapToContinue, viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
     return;
   }
 
@@ -425,7 +426,7 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
     const unit = Math.min(viewport.width, viewport.height);
     ctx.fillStyle = 'rgba(10, 11, 15, 0.65)';
     ctx.fillRect(0, 0, viewport.width, viewport.height);
-    const title = state.status === 'won' ? 'Sorted!' : state.expired ? 'Too many laps' : 'Jammed';
+    const title = state.status === 'won' ? t.won : state.expired ? t.tooManyLaps : t.jammed;
     label(ctx, title, viewport.width / 2, viewport.height / 2, unit / 9, TEXT);
     ctx.font = `${Math.round(unit / 26)}px system-ui, sans-serif`;
     ctx.fillStyle = TEXT_DIM;
@@ -438,10 +439,10 @@ export function draw(ctx: CanvasRenderingContext2D, viewport: Viewport, scene: S
       }
       below += radius * 2.4;
       ctx.fillStyle = TEXT_DIM;
-      ctx.fillText(`${state.picks} picks, target ${scene.result.target}`, viewport.width / 2, below);
+      ctx.fillText(t.result(state.picks, scene.result.target), viewport.width / 2, below);
       below += unit / 20;
     }
     ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(state.status === 'won' ? 'Tap for the next level' : 'Tap to retry', viewport.width / 2, below);
+    ctx.fillText(state.status === 'won' ? t.tapNext : t.tapRetry, viewport.width / 2, below);
   }
 }

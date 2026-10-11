@@ -149,16 +149,18 @@ export interface Rating {
   fewestPicks: number | null;
   /** From 0, everyone wins, to 1, nobody does; careless players count for less than careful ones. */
   difficulty: number;
-  label: string;
+  grade: Grade;
 }
 
 const WEIGHTS: Record<Skill, number> = { random: 0.2, sensible: 0.3, greedy: 0.5 };
-const LABELS: [number, string][] = [
-  [0.2, 'Very easy'],
-  [0.4, 'Easy'],
-  [0.6, 'Medium'],
-  [0.8, 'Hard'],
-  [Infinity, 'Very hard'],
+/** A difficulty in words; `noWin` when no automatic player won. */
+export type Grade = 'veryEasy' | 'easy' | 'medium' | 'hard' | 'veryHard' | 'noWin';
+const GRADES: [number, Grade][] = [
+  [0.2, 'veryEasy'],
+  [0.4, 'easy'],
+  [0.6, 'medium'],
+  [0.8, 'hard'],
+  [Infinity, 'veryHard'],
 ];
 
 /**
@@ -181,8 +183,8 @@ export function rate(level: Level, playouts = 12): Rating {
 
   const difficulty = 1 - ease;
   const winnable = fewestPicks !== null;
-  const label = winnable ? (LABELS.find(([limit]) => difficulty < limit)?.[1] ?? 'Very hard') : 'No win found';
-  return { playouts, wins, winnable, fewestPicks, difficulty, label };
+  const grade = winnable ? (GRADES.find(([limit]) => difficulty < limit)?.[1] ?? 'veryHard') : 'noWin';
+  return { playouts, wins, winnable, fewestPicks, difficulty, grade };
 }
 
 /** Rates several levels and returns the winnable ones, easiest first. */

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from '../tuning';
 
 /** A pick, and the simulation step it was made at: enough, with the level, to replay a game exactly. */
@@ -69,7 +70,7 @@ export function readPosition(params: URLSearchParams): Position | null {
 
 /** Settings button and panel, as plain DOM over the canvas. */
 export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
-  const toggle = el('button', 'config-toggle', 'Settings');
+  const toggle = el('button', 'config-toggle', t.settings);
   toggle.type = 'button';
   const panel = el('form', 'config-panel');
   panel.hidden = true;
@@ -83,41 +84,41 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     return line;
   };
 
-  panel.append(el('h2', '', 'Settings'));
+  panel.append(el('h2', '', t.settings));
 
   // Campaign: resume it, or start again from any stage.
-  panel.append(el('h3', '', 'Campaign'));
+  panel.append(el('h3', '', t.campaign));
   const stage = el('select');
-  const play = el('button', '', 'Play');
+  const play = el('button', '', t.play);
   play.type = 'button';
   const campaignRow = el('div', 'config-share');
   campaignRow.append(stage, play);
   const total = el('p', 'config-keys');
-  panel.append(campaignRow, total, el('h3', '', 'Free play'));
+  panel.append(campaignRow, total, el('h3', '', t.freePlay));
   const seed = el('input');
   seed.type = 'number';
   seed.step = '1';
-  panel.append(row('Level seed', seed));
+  panel.append(row(t.levelSeed, seed));
 
   // The game being played, as links to paste anywhere: one for the level and settings, one that
   // also replays the picks made so far and stops at the same step.
   const link = el('input', 'config-link');
   link.type = 'text';
   link.readOnly = true;
-  const copyLevel = el('button', '', 'Copy level');
+  const copyLevel = el('button', '', t.copyLevel);
   copyLevel.type = 'button';
-  const copyPosition = el('button', '', 'Copy position');
+  const copyPosition = el('button', '', t.copyPosition);
   copyPosition.type = 'button';
   const share = el('div', 'config-share');
   share.append(link, copyLevel, copyPosition);
   panel.append(share);
 
 
-  let group = '';
+  let group: string = '';
   for (const field of tuningFields) {
     if (field.group !== group) {
       group = field.group;
-      panel.append(el('h3', '', group));
+      panel.append(el('h3', '', t.groups[field.group]));
     }
     const input = el('input');
     if (field.kind === 'toggle') {
@@ -129,19 +130,20 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
       input.step = String(field.step);
     }
     inputs.set(field.key, input);
-    panel.append(row(field.label, input, field.hint));
+    const text = t.fields[field.key];
+    panel.append(row(text.label, input, text.hint));
   }
 
   const error = el('p', 'config-error');
   const actions = el('div', 'config-actions');
-  const apply = el('button', 'primary', 'Apply and restart');
+  const apply = el('button', 'primary', t.apply);
   apply.type = 'submit';
-  const defaults = el('button', '', 'Defaults');
+  const defaults = el('button', '', t.defaults);
   defaults.type = 'button';
-  const close = el('button', '', 'Close');
+  const close = el('button', '', t.close);
   close.type = 'button';
   actions.append(apply, defaults, close);
-  panel.append(error, actions, el('p', 'config-keys', 'Keys: R restart, N next level, B previous, Space pause, +/- speed'));
+  panel.append(error, actions, el('p', 'config-keys', t.keys));
 
   const fill = (tuning: Tuning): void => {
     for (const field of tuningFields) {
@@ -159,15 +161,15 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     error.textContent = '';
     if (open) {
       const info = options.campaignInfo();
-      stage.replaceChildren(new Option('Continue where I left off', ''));
-      info.stages.forEach((name, i) => stage.append(new Option(`Stage ${i + 1}: ${name}`, String(i))));
+      stage.replaceChildren(new Option(t.resume, ''));
+      info.stages.forEach((line, i) => stage.append(new Option(line, String(i))));
       total.textContent = info.total;
       const { tuning, seed: current } = options.current();
       fill(tuning);
       seed.value = String(current);
       link.value = '';
-      copyLevel.textContent = 'Copy level';
-      copyPosition.textContent = 'Copy position';
+      copyLevel.textContent = t.copyLevel;
+      copyPosition.textContent = t.copyPosition;
     }
   };
 
@@ -177,8 +179,8 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     // Without clipboard access the link is left selected, ready for a manual copy.
     link.select();
     navigator.clipboard?.writeText(link.value).then(
-      () => (button.textContent = 'Copied'),
-      () => (button.textContent = 'Select and copy'),
+      () => (button.textContent = t.copied),
+      () => (button.textContent = t.selectAndCopy),
     );
   };
   copyLevel.addEventListener('click', () => shareTo(copyLevel, false));
