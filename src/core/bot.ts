@@ -118,6 +118,12 @@ function plan(state: GameState, rng: Rng, seen: Set<string>): Move | null {
     const trial = structuredClone(state);
     pick(trial, move.container, move.count);
     settle(trial);
+    // The copy reveals what the pick uncovers; the planner must not learn it before the player would.
+    trial.containers.forEach((container, c) => {
+      state.containers[c]?.hidden.forEach((wasHidden, i) => {
+        if (wasHidden && i < container.hidden.length) container.hidden[i] = true;
+      });
+    });
     // Going back to a position already seen is going round in circles.
     const value = appraise(trial) - (seen.has(fingerprint(trial)) ? 40 : 0) + rng.next();
     if (value > bestValue) {

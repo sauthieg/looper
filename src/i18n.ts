@@ -104,15 +104,26 @@ const en: Texts = {
       name: 'Lap limit',
       intro: 'A block may only ride the belt for a few laps. Give it a home before you release it.',
     },
-    tighter: { name: 'Tighter belt', intro: 'More colors, fewer laps. Plan two picks ahead.' },
+    tighter: {
+      name: 'Tighter belt',
+      intro: 'More colors, fewer laps, and the belt now carries 7 blocks at most. Plan two picks ahead.',
+    },
     hidden: {
       name: 'Hidden blocks',
       intro: 'Some blocks only show their color once the block above is removed.',
+    },
+    sizes: {
+      name: 'Odd sizes',
+      intro: 'Containers no longer have the same size. Each color fills exactly one of them: count before you pour.',
     },
     noRoom: { name: 'No room to spare', intro: 'Everything so far, with a single empty container.' },
     keys: {
       name: 'Lock and key',
       intro: 'A locked container opens when its key reaches it. Empty the container hiding the key.',
+    },
+    surprise: {
+      name: 'Surprise',
+      intro: 'Now and then, a filled container empties itself back onto the belt. Keep room for it.',
     },
     sequences: {
       name: 'Sequences',
@@ -220,15 +231,26 @@ const fr: Texts = {
       name: 'Limite de tours',
       intro: 'Un bloc ne peut faire que quelques tours de tapis. Trouvez-lui une place avant de le lâcher.',
     },
-    tighter: { name: 'Tapis plus serré', intro: 'Plus de couleurs, moins de tours. Prévoyez deux coups à l’avance.' },
+    tighter: {
+      name: 'Tapis plus serré',
+      intro: 'Plus de couleurs, moins de tours, et le tapis ne porte plus que 7 blocs. Prévoyez deux coups à l’avance.',
+    },
     hidden: {
       name: 'Blocs cachés',
       intro: 'Certains blocs ne montrent leur couleur qu’une fois le bloc du dessus retiré.',
+    },
+    sizes: {
+      name: 'Tailles inégales',
+      intro: 'Les conteneurs n’ont plus tous la même taille. Chaque couleur en remplit exactement un : comptez avant de verser.',
     },
     noRoom: { name: 'Plus de place', intro: 'Tout ce qui précède, avec un seul conteneur vide.' },
     keys: {
       name: 'Clé et cadenas',
       intro: 'Un conteneur verrouillé s’ouvre quand sa clé l’atteint. Videz le conteneur qui cache la clé.',
+    },
+    surprise: {
+      name: 'Surprise',
+      intro: 'De temps en temps, un conteneur plein se vide tout seul sur le tapis. Gardez-lui de la place.',
     },
     sequences: {
       name: 'Séquences',

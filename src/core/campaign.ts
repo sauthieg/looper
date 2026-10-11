@@ -8,8 +8,10 @@ export type StageId =
   | 'laps'
   | 'tighter'
   | 'hidden'
+  | 'sizes'
   | 'noRoom'
   | 'keys'
+  | 'surprise'
   | 'sequences'
   | 'order'
   | 'everything';
@@ -78,7 +80,7 @@ export const stages: Stage[] = [
   {
     id: 'tighter',
     params: shape,
-    rules: { ...free, maxLaps: 4 },
+    rules: { ...free, maxLaps: 4, beltLimit: 7 },
     minReserved: 0,
   },
   {
@@ -86,6 +88,12 @@ export const stages: Stage[] = [
     params: { ...shape, hiddenRatio: 0.3 },
     rules: { ...free, maxLaps: 4 },
     minReserved: 0,
+  },
+  {
+    id: 'sizes',
+    params: { ...shape, variedSizes: true },
+    rules: { ...free, maxLaps: 4 },
+    minReserved: 1,
   },
   {
     id: 'noRoom',
@@ -98,6 +106,12 @@ export const stages: Stage[] = [
     id: 'keys',
     params: { ...shape, keyLocks: 1, beltSize: 12 },
     rules: { ...free, maxLaps: 4 },
+    minReserved: 0,
+  },
+  {
+    id: 'surprise',
+    params: shape,
+    rules: { ...free, maxLaps: 6, surpriseEvery: 120 },
     minReserved: 0,
   },
   {
@@ -141,6 +155,8 @@ export const STAGE_LENGTH = 7;
 const CANDIDATES = 80;
 /** The hardest fifth of the winnable seeds is left out: the automatic players barely win them. */
 const HARDEST_KEPT = 0.8;
+/** Nor is any level kept that they mostly lose, as long as enough easier ones exist. */
+const HARDEST_DIFFICULTY = 0.75;
 
 /**
  * Chooses the levels of a stage: among the seeds that show its mechanism and that an automatic
@@ -154,10 +170,17 @@ export function selectSeeds(stage: Stage): { seed: number; rating: Rating }[] {
     .filter(({ level }) => fitsStage(stage, level))
     .map(({ seed, level }) => ({ seed, rating: rate(level) }))
     .filter(({ rating }) => rating.winnable)
-    .sort((a, b) => a.rating.difficulty - b.rating.difficulty || a.seed - b.seed);
+    // Easiest first; between equally easy levels, the one won in fewer picks.
+    .sort(
+      (a, b) =>
+        a.rating.difficulty - b.rating.difficulty ||
+        (a.rating.fewestPicks ?? 0) - (b.rating.fewestPicks ?? 0) ||
+        a.seed - b.seed,
+    );
 
+  const fair = winnable.filter(({ rating }) => rating.difficulty <= HARDEST_DIFFICULTY).length;
   const count = Math.min(STAGE_LENGTH, winnable.length);
-  const last = Math.floor((winnable.length - 1) * HARDEST_KEPT);
+  const last = Math.max(Math.floor((Math.max(fair, count) - 1) * HARDEST_KEPT), count - 1);
   return Array.from({ length: count }, (_, i) => {
     const at = count === 1 ? 0 : Math.round((i * last) / (count - 1));
     return winnable[Math.max(at, i)] ?? winnable[i];
