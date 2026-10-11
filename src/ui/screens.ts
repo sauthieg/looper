@@ -93,9 +93,16 @@ export function createScreens(handlers: ScreenHandlers): Screens {
   const detail = el('span', 'bar-detail');
   const picks = el('span', 'bar-figure');
   const belt = el('span', 'bar-figure');
-  const lab = button(t.settings, 'bar-button', handlers.onLab);
-  const menu = button(t.menu, 'bar-button', handlers.onMenu);
-  const restart = button(t.restart, 'bar-button', handlers.onRestart);
+  // Symbols keep the bar short enough for a phone; the words are there for screen readers and tooltips.
+  const icon = (symbol: string, name: string, run: () => void): HTMLButtonElement => {
+    const node = button(symbol, 'bar-button', run);
+    node.title = name;
+    node.setAttribute('aria-label', name);
+    return node;
+  };
+  const lab = icon('\u2699', t.settings, handlers.onLab);
+  const menu = icon('\u2630', t.menu, handlers.onMenu);
+  const restart = icon('\u21bb', t.restart, handlers.onRestart);
   const names = el('div', 'bar-names');
   names.append(title, detail);
   bar.append(menu, names, picks, belt, lab, restart);

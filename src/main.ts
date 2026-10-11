@@ -532,4 +532,9 @@ if (asksForFreePlay) {
   showHome();
 }
 
+// Offline play and "add to home screen", once built; a service worker would only get in the way of development.
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  void navigator.serviceWorker.register('./sw.js');
+}
+
 requestAnimationFrame(frame);

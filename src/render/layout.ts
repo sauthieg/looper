@@ -33,6 +33,9 @@ export interface Layout {
   containerBlock(container: { cell: number; capacity: number }, index: number): Point;
 }
 
+/** Smallest comfortable touch target, in CSS pixels. */
+const MIN_TOUCH_TARGET = 44;
+
 /** Room under the top bar for the fill-order strip. */
 export const ORDER_STRIP_HEIGHT = 34;
 const MAX_BLOCK = 64;
@@ -150,8 +153,9 @@ export interface BlockHit {
 }
 
 export function hitContainerBlock(layout: Layout, containers: Container[], point: Point): BlockHit | null {
-  // Targets are slightly larger than the blocks; where they overlap, the closest block wins.
-  const reach = layout.slotSize * 0.6;
+  // Targets are larger than the blocks, and never smaller than a fingertip (44 px across);
+  // where they overlap, the closest block wins.
+  const reach = Math.max(layout.slotSize * 0.7, MIN_TOUCH_TARGET / 2);
   let best: BlockHit | null = null;
   let bestDistance = Infinity;
   for (const [c, container] of containers.entries()) {

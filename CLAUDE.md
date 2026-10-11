@@ -137,7 +137,8 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 
 - Fully responsive: portrait and landscape are both first-class. Layout is computed from the viewport, not fixed pixel sizes.
 - Handle `devicePixelRatio` for crisp canvas output and re-layout on resize/orientation change.
-- Touch targets must be comfortably tappable on a phone.
+- Touch targets are at least 44 px across, whatever the block size (`hitContainerBlock`). On a phone in portrait, blocks of a large level are about 25 px: playable, but the layout still wastes vertical room there.
+- Nothing has been tried on a real phone yet; phone sizes were only simulated in a desktop browser.
 
 ## Commands
 
@@ -156,4 +157,6 @@ Requires Node >= 22.12.
 
 ## Deploy
 
-Static files only, no backend. Target: GitHub Pages, so the build must work from a sub-path (Vite `base`).
+Static files only, no backend. Target: GitHub Pages, so the build works from a sub-path (Vite `base: './'`). **Not published**: there is no remote yet.
+
+Ready for it: `public/` holds the app icon, a web manifest and a service worker (`sw.js`), so the built game can be added to a home screen and played offline. The service worker is only registered in production builds; it serves from its cache and refreshes in the background, so a new version shows on the visit after it is fetched.
