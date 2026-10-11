@@ -339,7 +339,7 @@ function frame(now: number): void {
     (hoverPoint && state.status === 'playing' ? hitContainerBlock(layout, state.containers, hoverPoint) : null);
   const hovered = hover ? state.containers[hover.container] : undefined;
   const capacity = beltCapacity(state);
-  const botWins = rating.wins.random + rating.wins.sensible + rating.wins.greedy;
+  const botWins = Object.values(rating.wins).reduce((sum, wins) => sum + wins, 0);
   const stage = campaign ? stages[campaign.stage] : undefined;
   const name =
     campaign && stage
@@ -355,7 +355,7 @@ function frame(now: number): void {
         : t.hudSeed(seed);
   const hud = [
     name,
-    t.hudRating(t.grades[rating.grade], botWins, rating.playouts * 3),
+    t.hudRating(t.grades[rating.grade], botWins, rating.games),
     t.hudPicks(state.picks, target),
     t.hudBelt(capacity - freeCells(state), capacity),
     ...(paused ? [t.paused] : []),

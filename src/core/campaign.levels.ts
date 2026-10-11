@@ -3,7 +3,7 @@ import type { CampaignLevel } from './campaign';
 
 /** For each stage, its levels, easiest first. */
 export const stageLevels: CampaignLevel[][] = [
-  // 1. The belt: difficulty 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
+  // 1. belt: difficulty 0.00, 0.00, 0.00, 0.00, 0.00, 0.00, 0.00
   [
     { seed: 1, target: 8 },
     { seed: 15, target: 8 },
@@ -13,94 +13,94 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 64, target: 5 },
     { seed: 77, target: 7 },
   ],
-  // 2. Reserved containers: difficulty 0.10, 0.20, 0.26, 0.29, 0.33, 0.36, 0.41
+  // 2. reserved: difficulty 0.06, 0.12, 0.14, 0.17, 0.19, 0.21, 0.24
   [
-    { seed: 29, target: 14 },
-    { seed: 70, target: 15 },
-    { seed: 52, target: 16 },
-    { seed: 26, target: 15 },
-    { seed: 1, target: 15 },
-    { seed: 27, target: 17 },
-    { seed: 31, target: 16 },
+    { seed: 50, target: 14 },
+    { seed: 69, target: 14 },
+    { seed: 61, target: 13 },
+    { seed: 77, target: 18 },
+    { seed: 39, target: 15 },
+    { seed: 19, target: 14 },
+    { seed: 3, target: 14 },
   ],
-  // 3. Lap limit: difficulty 0.17, 0.30, 0.37, 0.41, 0.45, 0.51, 0.57
+  // 3. laps: difficulty 0.09, 0.17, 0.21, 0.23, 0.26, 0.30, 0.34
   [
-    { seed: 29, target: 14 },
-    { seed: 69, target: 16 },
-    { seed: 60, target: 16 },
+    { seed: 29, target: 12 },
+    { seed: 69, target: 14 },
+    { seed: 60, target: 14 },
+    { seed: 32, target: 17 },
+    { seed: 72, target: 14 },
+    { seed: 35, target: 15 },
+    { seed: 19, target: 14 },
+  ],
+  // 4. tighter: difficulty 0.08, 0.20, 0.24, 0.29, 0.34, 0.39, 0.47
+  [
+    { seed: 21, target: 13 },
+    { seed: 37, target: 17 },
     { seed: 28, target: 18 },
-    { seed: 26, target: 15 },
-    { seed: 35, target: 13 },
-    { seed: 80, target: 16 },
+    { seed: 73, target: 16 },
+    { seed: 49, target: 15 },
+    { seed: 33, target: 18 },
+    { seed: 65, target: 18 },
   ],
-  // 4. Tighter belt: difficulty 0.16, 0.37, 0.43, 0.50, 0.57, 0.66, 0.78
+  // 5. hidden: difficulty 0.08, 0.18, 0.23, 0.28, 0.35, 0.40, 0.46
   [
-    { seed: 55, target: 15 },
-    { seed: 37, target: 18 },
-    { seed: 28, target: 23 },
-    { seed: 33, target: 23 },
-    { seed: 40, target: 24 },
-    { seed: 42, target: 30 },
-    { seed: 16, target: 32 },
-  ],
-  // 5. Hidden blocks: difficulty 0.16, 0.33, 0.41, 0.49, 0.57, 0.68, 0.78
-  [
-    { seed: 55, target: 15 },
-    { seed: 38, target: 17 },
+    { seed: 55, target: 16 },
+    { seed: 38, target: 15 },
     { seed: 48, target: 16 },
-    { seed: 11, target: 19 },
-    { seed: 40, target: 24 },
-    { seed: 10, target: 27 },
-    { seed: 16, target: 32 },
+    { seed: 11, target: 15 },
+    { seed: 4, target: 15 },
+    { seed: 68, target: 16 },
+    { seed: 16, target: 20 },
   ],
-  // 6. No room to spare: difficulty 0.32, 0.78, 0.86, 0.89, 0.90, 0.96, 0.96
+  // 6. noRoom: difficulty 0.18, 0.53, 0.58, 0.60, 0.68, 0.80, 0.80
   [
-    { seed: 3, target: 16 },
-    { seed: 15, target: 15 },
-    { seed: 35, target: 14 },
-    { seed: 57, target: 16 },
-    { seed: 59, target: 18 },
-    { seed: 10, target: 29 },
-    { seed: 52, target: 17 },
+    { seed: 3, target: 17 },
+    { seed: 9, target: 15 },
+    { seed: 70, target: 18 },
+    { seed: 51, target: 18 },
+    { seed: 55, target: 16 },
+    { seed: 2, target: 20 },
+    { seed: 48, target: 20 },
   ],
-  // 7. Lock and key: difficulty 0.47, 0.64, 0.74, 0.81, 0.88, 0.92, 0.93
+  // 7. keys: difficulty 0.27, 0.42, 0.47, 0.52, 0.55, 0.57, 0.58
   [
     { seed: 69, target: 17 },
-    { seed: 72, target: 17 },
-    { seed: 61, target: 14 },
-    { seed: 39, target: 34 },
-    { seed: 48, target: 53 },
-    { seed: 27, target: 22 },
-    { seed: 50, target: 27 },
+    { seed: 74, target: 19 },
+    { seed: 3, target: 17 },
+    { seed: 14, target: 17 },
+    { seed: 27, target: 20 },
+    { seed: 6, target: 19 },
+    { seed: 12, target: 18 },
   ],
-  // 8. Sequences: difficulty 0.30, 0.42, 0.59, 0.72, 0.79, 0.86, 0.92
+  // 8. sequences: difficulty 0.17, 0.24, 0.42, 0.48, 0.53, 0.58, 0.77
   [
     { seed: 9, target: 16 },
-    { seed: 59, target: 19 },
-    { seed: 55, target: 20 },
-    { seed: 72, target: 21 },
-    { seed: 70, target: 19 },
-    { seed: 22, target: 41 },
-    { seed: 49, target: 19 },
+    { seed: 59, target: 18 },
+    { seed: 33, target: 20 },
+    { seed: 41, target: 20 },
+    { seed: 56, target: 20 },
+    { seed: 44, target: 18 },
+    { seed: 23, target: 28 },
   ],
-  // 9. Fill order: difficulty 0.39, 0.63, 0.78, 0.88, 0.92, 0.93, 0.96
+  // 9. order: difficulty 0.22, 0.44, 0.55, 0.57, 0.58, 0.60, 0.64
   [
     { seed: 66, target: 16 },
-    { seed: 72, target: 15 },
-    { seed: 76, target: 15 },
-    { seed: 28, target: 18 },
-    { seed: 9, target: 16 },
-    { seed: 60, target: 15 },
-    { seed: 39, target: 31 },
+    { seed: 49, target: 21 },
+    { seed: 9, target: 21 },
+    { seed: 5, target: 15 },
+    { seed: 32, target: 21 },
+    { seed: 42, target: 19 },
+    { seed: 27, target: 17 },
   ],
-  // 10. Everything: difficulty 0.58, 0.71, 0.83, 0.92, 0.92, 0.92, 0.96
+  // 10. everything: difficulty 0.35, 0.60, 0.70, 0.70, 0.70, 0.80, 0.90
   [
-    { seed: 56, target: 22 },
-    { seed: 67, target: 27 },
-    { seed: 53, target: 47 },
-    { seed: 9, target: 83 },
-    { seed: 35, target: 67 },
-    { seed: 43, target: 41 },
-    { seed: 1, target: 119 },
+    { seed: 56, target: 24 },
+    { seed: 44, target: 41 },
+    { seed: 23, target: 35 },
+    { seed: 61, target: 25 },
+    { seed: 76, target: 37 },
+    { seed: 62, target: 38 },
+    { seed: 11, target: 46 },
   ],
 ];

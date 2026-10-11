@@ -8,9 +8,11 @@ import type { Color, Container, GameState, Level } from './types';
  * - `random`: any allowed pick.
  * - `sensible`: only picks whose blocks all have somewhere to go, when there is one.
  * - `greedy`: weighs where each block would land, and avoids undoing finished work.
+ * - `planner`: tries every pick on a copy of the game, lets the belt settle, and keeps the one
+ *   that leaves the best position. Much slower, and much closer to a thoughtful player.
  */
-export type Skill = 'random' | 'sensible' | 'greedy';
-export const SKILLS: Skill[] = ['random', 'sensible', 'greedy'];
+export type Skill = 'random' | 'sensible' | 'greedy' | 'planner';
+export const SKILLS: Skill[] = ['random', 'sensible', 'greedy', 'planner'];
 
 export interface Playout {
   won: boolean;
@@ -68,13 +70,72 @@ function worth(state: GameState, move: Move): number {
   return value;
 }
 
-function choose(state: GameState, skill: Skill, rng: Rng): Move | null {
+/** How many blocks, from the bottom, already sit where they could stay. */
+function settledDepth(container: Container): number {
+  const wanted = (i: number): Color | null | undefined =>
+    container.pattern ? container.pattern[i] : (container.color ?? container.blocks[0]);
+  let depth = 0;
+  while (depth < container.blocks.length && !container.hidden[depth] && container.blocks[depth] === wanted(depth)) {
+    depth++;
+  }
+  return depth;
+}
+
+/** How promising a position is: blocks gathered where they belong, little in the way, room to move. */
+function appraise(state: GameState): number {
+  if (state.status === 'won') return 1e6;
+  if (state.status === 'lost') return -1e6;
+  let value = 0;
+  for (const container of state.containers) {
+    const depth = settledDepth(container);
+    const above = container.blocks.length - depth;
+    // Gathering pays more than proportionally; anything on top of a good start is in the way.
+    value += depth * depth - above * (depth > 0 ? 2 : 1);
+    if (isComplete(container)) value += 6;
+    if (container.blocks.length === 0 && container.opensWith === null) value += 2;
+    if (container.opensWith !== null) value -= 6;
+    if (container.hidesKey !== null) value -= 3;
+  }
+  // Blocks still riding have no home yet: a liability, worse under a lap limit.
+  const riding = state.belt.filter((block) => block !== null).length;
+  return value - riding * (state.travelLimit > 0 ? 6 : 3);
+}
+
+/** The position as text, to recognise one already seen. */
+const fingerprint = (state: GameState): string =>
+  state.containers.map((c) => `${c.blocks.join(',')}${c.opensWith === null ? '' : 'L'}`).join('|') +
+  `#${state.belt.filter((block) => block !== null).length}`;
+
+function allowedMoves(state: GameState): Move[] {
   const moves: Move[] = [];
   state.containers.forEach((container, c) => {
     for (let count = 1; count <= container.blocks.length; count++) {
       if (canPick(state, c, count)) moves.push({ container: c, count });
     }
   });
+  return moves;
+}
+
+/** Tries each pick on a copy of the game and returns the one leading to the best new position. */
+function plan(state: GameState, rng: Rng, seen: Set<string>): Move | null {
+  let best: Move | null = null;
+  let bestValue = -Infinity;
+  for (const move of allowedMoves(state)) {
+    const trial = structuredClone(state);
+    pick(trial, move.container, move.count);
+    settle(trial);
+    // Going back to a position already seen is going round in circles.
+    const value = appraise(trial) - (seen.has(fingerprint(trial)) ? 40 : 0) + rng.next();
+    if (value > bestValue) {
+      best = move;
+      bestValue = value;
+    }
+  }
+  return best;
+}
+
+function choose(state: GameState, skill: Skill, rng: Rng): Move | null {
+  const moves = allowedMoves(state);
   if (moves.length === 0) return null;
   const any = (list: Move[]): Move | null => list[rng.int(list.length)] ?? null;
   if (skill === 'random') return any(moves);
@@ -127,11 +188,13 @@ export function playout(level: Level, skill: Skill, seed: number): Playout {
   const state = createGame(level);
   const rng = createRng(seed);
   const blocks = level.containers.reduce((sum, c) => sum + c.blocks.length, 0);
-  const patience = blocks * 12;
+  const patience = blocks * (skill === 'planner' ? 5 : 12);
+  const seen = new Set<string>();
   let idle = 0;
 
   while (state.status === 'playing' && state.picks < patience && idle < 3) {
-    const move = choose(state, skill, rng);
+    seen.add(fingerprint(state));
+    const move = skill === 'planner' ? plan(state, rng, seen) : choose(state, skill, rng);
     if (move && pick(state, move.container, move.count)) idle = 0;
     else idle++;
     settle(state);
@@ -140,8 +203,8 @@ export function playout(level: Level, skill: Skill, seed: number): Playout {
 }
 
 export interface Rating {
-  /** Games played by each kind of automatic player. */
-  playouts: number;
+  /** Games played in all, by all the automatic players. */
+  games: number;
   wins: Record<Skill, number>;
   /** At least one automatic player won. Not finding a win does not prove there is none. */
   winnable: boolean;
@@ -152,7 +215,10 @@ export interface Rating {
   grade: Grade;
 }
 
-const WEIGHTS: Record<Skill, number> = { random: 0.2, sensible: 0.3, greedy: 0.5 };
+/** How much each player's win rate counts, and how many games it plays: the planner is slow, so few. */
+const WEIGHTS: Record<Skill, number> = { random: 0.1, sensible: 0.2, greedy: 0.3, planner: 0.4 };
+const GAMES: Record<Skill, number> = { random: 12, sensible: 12, greedy: 12, planner: 4 };
+
 /** A difficulty in words; `noWin` when no automatic player won. */
 export type Grade = 'veryEasy' | 'easy' | 'medium' | 'hard' | 'veryHard' | 'noWin';
 const GRADES: [number, Grade][] = [
@@ -164,27 +230,29 @@ const GRADES: [number, Grade][] = [
 ];
 
 /**
- * Measures a level, with the rules it comes with, by letting automatic players of three skill
+ * Measures a level, with the rules it comes with, by letting automatic players of four skill
  * levels play it. Always the same result for the same level.
  */
-export function rate(level: Level, playouts = 12): Rating {
-  const wins: Record<Skill, number> = { random: 0, sensible: 0, greedy: 0 };
+export function rate(level: Level): Rating {
+  const wins: Record<Skill, number> = { random: 0, sensible: 0, greedy: 0, planner: 0 };
   let fewestPicks: number | null = null;
   let ease = 0;
+  let games = 0;
   SKILLS.forEach((skill, s) => {
-    for (let k = 0; k < playouts; k++) {
+    for (let k = 0; k < GAMES[skill]; k++) {
       const result = playout(level, skill, 1 + s * 1000 + k);
       if (!result.won) continue;
       wins[skill]++;
       fewestPicks = Math.min(fewestPicks ?? Infinity, result.picks);
     }
-    ease += (WEIGHTS[skill] * wins[skill]) / playouts;
+    games += GAMES[skill];
+    ease += (WEIGHTS[skill] * wins[skill]) / GAMES[skill];
   });
 
   const difficulty = 1 - ease;
   const winnable = fewestPicks !== null;
   const grade = winnable ? (GRADES.find(([limit]) => difficulty < limit)?.[1] ?? 'veryHard') : 'noWin';
-  return { playouts, wins, winnable, fewestPicks, difficulty, grade };
+  return { games, wins, winnable, fewestPicks, difficulty, grade };
 }
 
 /** Rates several levels and returns the winnable ones, easiest first. */
@@ -196,13 +264,13 @@ export function rankByDifficulty<T>(items: T[], levelOf: (item: T) => Level): { 
 }
 
 /**
- * Fewest picks in which the careful automatic players win the level, over many more games than
- * a rating plays; null if they never win. Used as the target a player is measured against.
+ * Fewest picks in which the planner wins the level, over many more games than a rating plays;
+ * null if it never wins. Used as the target a player is measured against.
  */
-export function fewestPicks(level: Level, games = 150): number | null {
+export function fewestPicks(level: Level, games = 40): number | null {
   let fewest: number | null = null;
   for (let k = 0; k < games; k++) {
-    const result = playout(level, k % 3 === 0 ? 'sensible' : 'greedy', 5000 + k);
+    const result = playout(level, 'planner', 5000 + k);
     if (result.won) fewest = Math.min(fewest ?? Infinity, result.picks);
   }
   return fewest;

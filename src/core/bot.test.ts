@@ -47,6 +47,15 @@ describe('playout', () => {
     // The reserved container needs two blocks of a color that only has one.
     const stuck = level([box(0, [0, 1]), box(2, [], 2, 1)]);
     expect(playout(stuck, 'greedy', 1).won).toBe(false);
+    expect(playout(stuck, 'planner', 1).won).toBe(false);
+  });
+
+  it('plans its way through a level in fewer picks than a careless player', () => {
+    const generated = generateLevel(3, params, { ...noRules, maxLaps: 4 });
+    const planned = playout(generated, 'planner', 1);
+    const careless = playout(generated, 'greedy', 1);
+    expect(planned.won).toBe(true);
+    if (careless.won) expect(planned.picks).toBeLessThanOrEqual(careless.picks);
   });
 });
 

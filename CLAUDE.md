@@ -92,9 +92,10 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 ## Difficulty
 
 - `src/core/bot.ts` measures a level by letting automatic players play the **real game**, with exactly the rules that level comes with, so every current and future constraint is covered without extra modelling. `rate(level)` is deterministic and takes a few tens of milliseconds.
-- Three players, from careless to careful: `random` (any allowed pick), `sensible` (only picks whose blocks all have somewhere to go), `greedy` (weighs where each block lands, avoids undoing finished work). They are patient: they wait for the belt to settle before each pick.
+- Four players, from careless to careful: `random` (any allowed pick), `sensible` (only picks whose blocks all have somewhere to go), `greedy` (weighs where each block lands, avoids undoing finished work), and `planner`, which tries every pick on a copy of the game, lets the belt settle, and keeps the pick leading to the best position (`appraise`), avoiding positions it has already seen. They are patient: they wait for the belt to settle before each pick.
+- The planner is far stronger and far more economical than the others (it wins almost every level of the early stages in a third of the picks), and slower: a few milliseconds per game, tens of milliseconds on the largest levels. A rating plays 12 games with each of the first three and 4 with the planner.
 - The rating gives the wins per player, whether any of them won (`winnable`), the fewest picks among the wins, and a `difficulty` from 0 to 1 where careful players weigh more. It is shown next to the seed.
-- A win proves the level is winnable. **No win does not prove it is impossible**: the players are weak on some constraints, the fill order in particular.
+- A win proves the level is winnable. **No win does not prove it is impossible.** The planner also sees through hidden blocks, since it tries picks on a copy of the real game, so hidden blocks are easier for it than for a person.
 - Next/previous level steps over seeds where no player won. A seed chosen explicitly in the settings is played anyway and shows "No win found".
 - `rankByDifficulty` rates a batch of levels and returns the winnable ones, easiest first: the building block for progression.
 
@@ -103,10 +104,10 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 - Difficulty rises gradually and each stage introduces **one** mechanism, earlier ones coming back a few at a time rather than all at once. A level is always rated with its own options, never with everything on.
 - `src/core/campaign.ts` lists the stages as data: name, one-sentence introduction, generator settings, rules. Ten stages: the belt, reserved containers, lap limit, tighter belt, hidden blocks, a mix with one empty container, lock and key, sequences, fill order, everything.
 - Each stage has up to 7 levels. `selectSeeds` takes 80 candidate seeds, keeps those that actually show the stage's mechanism (`fitsStage`: enough reserved containers, since the generator leaves reserving to chance), rates them with the automatic players, keeps the winnable ones, drops the hardest fifth, and spreads the levels from easiest to hardest.
-- That takes about 30 seconds, so the result is stored in `src/core/campaign.levels.ts`, a **generated file**: run `npm run campaign` to rebuild it after changing a stage, the generator, the rules or the automatic players. A test checks that the stored levels are still winnable and in rising order, and fails when the file is stale.
+- That takes over a minute, so the result is stored in `src/core/campaign.levels.ts`, a **generated file**: run `npm run campaign` to rebuild it after changing a stage, the generator, the rules or the automatic players. A test checks that the stored levels are still winnable and in rising order, and fails when the file is stale.
 - A plain address plays the campaign from the saved progress; `?stage=2&level=3` jumps to a level. Any level or setting in the address (`?seed=`, `?colors=`, ...), or applying the settings panel, means free play. The panel's Campaign section resumes the campaign or restarts it from any stage.
 - The first level of a stage opens on a card with the stage's introduction. Winning moves to the next level; progress is saved in `localStorage`.
-- **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the careful automatic players win it over 150 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the win screen, and totalled in the settings panel. Free play has no stars.
+- **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the planner wins it over 40 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the win screen, and totalled in the settings panel. Free play has no stars.
 - Not done: varied sizes, belt limit and surprise dump are in no stage yet; stars do not gate anything.
 
 ## Languages
@@ -129,7 +130,7 @@ Requires Node >= 22.12.
 - `npm test`: unit tests (Vitest, single run); `npm run test:watch` to watch
 - `npm run typecheck`: `tsc --noEmit`
 - `npm run build`: typecheck, then static build to `dist/`
-- `npm run campaign`: choose the campaign levels again and rewrite `src/core/campaign.levels.ts` (about 30 seconds)
+- `npm run campaign`: choose the campaign levels again and rewrite `src/core/campaign.levels.ts` (over a minute)
 
 ## Testing
 
