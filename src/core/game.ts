@@ -8,7 +8,7 @@ import {
   takes,
   travelLimit,
 } from './rules';
-import type { BeltItem, Cargo, Container, GameState, Level } from './types';
+import type { BeltItem, Cargo, Container, GameEvent, GameState, Level } from './types';
 
 export function createGame(level: Level): GameState {
   const state: GameState = {
@@ -90,34 +90,44 @@ function release(state: GameState, container: Container, count: number): void {
  * 3. the belt moves by one cell;
  * 4. each container with items leaving lets one onto its cell;
  * 5. a surprise dump happens if one is due.
+ *
+ * Returns what happened, for whoever shows or sounds the game; the game itself does not need it.
  */
-export function tick(state: GameState): void {
-  if (state.status === 'outOfLaps') return;
+export function tick(state: GameState): GameEvent[] {
+  if (state.status === 'outOfLaps') return [];
   state.ticks++;
-  sortIntoContainers(state);
+  const events = sortIntoContainers(state);
 
   if (someBlockOutOfLaps(state)) {
     state.status = 'outOfLaps';
-    return;
+    return events;
   }
   advanceBelt(state);
   letLeavingItemsIn(state);
-  surpriseDump(state);
+  events.push(...surpriseDump(state));
   state.status = evaluateStatus(state);
+  return events;
 }
 
-function sortIntoContainers(state: GameState): void {
-  for (const container of state.containers) {
+function sortIntoContainers(state: GameState): GameEvent[] {
+  const events: GameEvent[] = [];
+  state.containers.forEach((container, index) => {
     const item = state.belt[container.cell];
     // An item that has not moved yet is still next to the container it just left.
-    if (!item || item.travelled === 0 || !takes(state, container, item)) continue;
-    if (item.kind === 'key') unlock(container);
-    else {
-      container.blocks.push(item.color);
-      container.hidden.push(false);
-    }
+    if (!item || item.travelled === 0 || !takes(state, container, item)) return;
+
+    events.push({ kind: 'sorted', container: index, cargo: item, place: container.blocks.length, fromCell: container.cell });
     state.belt[container.cell] = null;
-  }
+    if (item.kind === 'key') {
+      unlock(container);
+      events.push({ kind: 'unlocked', container: index });
+      return;
+    }
+    container.blocks.push(item.color);
+    container.hidden.push(false);
+    if (isComplete(container)) events.push({ kind: 'completed', container: index });
+  });
+  return events;
 }
 
 /** Opens a container and shows what it held. */
@@ -170,15 +180,17 @@ function letLeavingItemsIn(state: GameState): void {
 }
 
 /** From time to time a filled container is emptied back onto the belt, if the belt has room for it. */
-function surpriseDump(state: GameState): void {
+function surpriseDump(state: GameState): GameEvent[] {
   const every = state.rules.surpriseEvery;
-  if (every <= 0 || state.ticks < state.nextSurprise) return;
+  if (every <= 0 || state.ticks < state.nextSurprise) return [];
   state.nextSurprise = state.ticks + every;
 
   // Never snatch a win away at the last moment.
-  if (circulating(state).length === 0 && state.containers.every(isSettled)) return;
+  if (circulating(state).length === 0 && state.containers.every(isSettled)) return [];
 
   const filled = state.containers.filter((c) => isComplete(c) && c.blocks.length <= freeCells(state));
   const victim = filled[state.ticks % Math.max(filled.length, 1)];
-  if (victim) release(state, victim, victim.blocks.length);
+  if (!victim) return [];
+  release(state, victim, victim.blocks.length);
+  return [{ kind: 'dumped', container: state.containers.indexOf(victim) }];
 }

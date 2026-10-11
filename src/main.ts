@@ -1,58 +1,91 @@
+import { createRunner, type Runner } from './app/runner';
+import { readPosition } from './app/share';
+import { createSound } from './audio/sound';
 import { rate, type Rating } from './core/bot';
-import { STAGE_LENGTH, stages, starsFor, type Stage } from './core/campaign';
+import {
+  firstUnwon,
+  isLevelOpen,
+  isStageOpen,
+  levelAfter,
+  levelKey,
+  STAGE_LENGTH,
+  stages,
+  stageStars,
+  starsFor,
+  starsOn,
+  WINS_TO_OPEN_NEXT_STAGE,
+  type Stage,
+} from './core/campaign';
 import { stageLevels } from './core/campaign.levels';
-import { canPick, createGame, pick, tick } from './core/game';
+import { canPick } from './core/game';
 import { generateLevel, TooManyContainers, type GeneratorParams } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
 import { beltCapacity, freeCells, isLost } from './core/rules';
-import type { GameState, Level, Rules } from './core/types';
+import type { GameEvent, Level, Rules } from './core/types';
 import { t } from './i18n';
 import { attachPointer } from './input/pointer';
 import { createSurface } from './render/canvas';
-import { draw } from './render/draw';
-import { computeLayout, hitContainerBlock, type BlockHit, type Point } from './render/layout';
+import { draw, type Effect } from './render/draw';
+import { computeLayout, hitContainerBlock, type BlockHit, type Layout, type Point } from './render/layout';
 import { loadSave, loadSettings, saveSettings, writeSave } from './storage/storage';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from './tuning';
-import { createConfigPanel, readPosition, type Move } from './ui/config';
+import { createConfigPanel } from './ui/config';
+import { createScreens, type Action, type StageRow } from './ui/screens';
+
+// ---------------------------------------------------------------------------------------------
+// What is being played
+// ---------------------------------------------------------------------------------------------
+
+/** Height of the bar above the board, in CSS pixels; the stylesheet uses the same value. */
+const BAR_HEIGHT = 44;
+/** How long a refused pick stays flashed, and how long a flourish lasts. */
+const REFUSAL_FLASH_MS = 450;
+const EFFECT_MS = 600;
+/** Pause between the end of a level and its end screen, so the last block is seen landing. */
+const END_SCREEN_DELAY_MS = 500;
+/** How many seeds in a row may be stepped over when looking for a winnable free-play level. */
+const SKIP_LIMIT = 25;
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) throw new Error('Missing #game canvas');
 const { ctx, viewport } = createSurface(canvas);
 
-// Settings: defaults, then what the panel last saved, then URL parameters such as `?colors=6`.
 const params = new URLSearchParams(location.search);
-let tuning = mergeTuning(mergeTuning(defaultTuning, loadSettings()), Object.fromEntries(params));
 const intParam = (name: string): number | null => {
   const raw = params.get(name);
   const value = raw === null || raw === '' ? NaN : Number(raw);
   return Number.isInteger(value) ? value : null;
 };
 
-const rulesOf = (tuning: Tuning): Rules => ({
-  maxLaps: tuning.maxLaps,
-  beltLimit: tuning.beltLimit,
-  fillOrder: tuning.fillOrder,
-  surpriseEvery: tuning.surpriseEvery,
-});
-/** The level shape the settings ask for: the hidden share only counts when hidden blocks are switched on. */
-const shapeOf = (tuning: Tuning): GeneratorParams => ({
-  ...tuning,
-  hiddenRatio: tuning.hiddenBlocks ? tuning.hiddenRatio : 0,
-});
-const generate = (levelSeed: number, tuning: Tuning): Level => generateLevel(levelSeed, shapeOf(tuning), rulesOf(tuning));
+const save = loadSave();
+const sound = createSound(save.muted);
+/** `?unlock` opens every level, for testing. */
+const everythingOpen = params.has('unlock');
 
-// A level is either a hand-written sample (`?sample=`) or generated from a seed (`?seed=`).
+/** The campaign level being played, or free play: any level, with settings chosen in the panel. */
+type Mode = { kind: 'campaign'; stage: number; level: number } | { kind: 'free' };
+let mode: Mode = { kind: 'free' };
+
+// Free-play settings: defaults, then what the panel last saved, then URL parameters such as `?colors=6`.
+let tuning = mergeTuning(mergeTuning(defaultTuning, loadSettings()), Object.fromEntries(params));
 let sample = intParam('sample');
 let seed = intParam('seed') ?? 1;
-let speed = 1;
-let paused = false;
-let hoverPoint: Point | null = null;
-/** Last pick that was not allowed, flashed for a moment so the tap is not silently ignored. */
-let refused: { hit: BlockHit; until: number } | null = null;
-const REFUSAL_FLASH_MS = 450;
-/** How many seeds in a row may be stepped over when looking for a winnable level. */
-const SKIP_LIMIT = 25;
+/** How hard the free-play level is for the automatic players; campaign levels were rated when chosen. */
+let rating: Rating | null = null;
 
+const rulesOf = (settings: Tuning): Rules => ({
+  maxLaps: settings.maxLaps,
+  beltLimit: settings.beltLimit,
+  fillOrder: settings.fillOrder,
+  surpriseEvery: settings.surpriseEvery,
+});
+/** The level shape the settings ask for: the hidden share only counts when hidden blocks are switched on. */
+const shapeOf = (settings: Tuning): GeneratorParams => ({
+  ...settings,
+  hiddenRatio: settings.hiddenBlocks ? settings.hiddenRatio : 0,
+});
+const generate = (levelSeed: number, settings: Tuning): Level =>
+  generateLevel(levelSeed, shapeOf(settings), rulesOf(settings));
 /** The settings of a campaign stage, in the same form as the ones from the settings panel. */
 const tuningOfStage = (stage: Stage, base: Tuning): Tuning => ({
   ...base,
@@ -62,225 +95,293 @@ const tuningOfStage = (stage: Stage, base: Tuning): Tuning => ({
   hiddenRatio: stage.params.hiddenRatio || base.hiddenRatio,
 });
 
-/**
- * Campaign or free play. A plain address plays the campaign from where the player left off;
- * any level or setting in the address (`?seed=`, `?colors=`, ...) means free play instead.
- * `?stage=2&level=3` jumps into the campaign.
- */
-const explicit = ['seed', 'sample', 'at', ...tuningFields.map((field) => field.key)].some((key) => params.has(key));
-let campaign: { stage: number; level: number } | null = null;
-/** A message shown over the board until the next tap: a stage's introduction, or the end. */
-let card: { title: string; text: string } | null = null;
-
-/** Points the game at a campaign level: its stage settings and the seed chosen for it. */
-function aimAtCampaign(stage: number, levelIndex: number): void {
-  const s = Math.min(Math.max(stage, 0), stages.length - 1);
-  const levels = stageLevels[s] ?? [];
-  const l = Math.min(Math.max(levelIndex, 0), Math.max(levels.length - 1, 0));
-  const entered = stages[s];
-  if (!entered) return;
-  campaign = { stage: s, level: l };
-  tuning = tuningOfStage(entered, tuning);
-  seed = levels[l]?.seed ?? 1;
-  sample = null;
-  const text = t.stages[entered.id];
-  card = l === 0 ? { title: t.stageTitle(s + 1, text.name), text: text.intro } : null;
-}
-
-const save = loadSave();
-const starsKey = (stage: number, levelSeed: number): string => `${stage}:${levelSeed}`;
-/** Stars the player holds on the levels of a stage, as the level list stands today. */
-const stageStars = (stage: number): number =>
-  (stageLevels[stage] ?? []).reduce((sum, entry) => sum + (save.stars[starsKey(stage, entry.seed)] ?? 0), 0);
-
-if (!explicit) {
-  const stage = intParam('stage');
-  const levelNumber = intParam('level');
-  if (stage === null) aimAtCampaign(save.stage, save.level);
-  else aimAtCampaign(stage - 1, (levelNumber ?? 1) - 1);
-}
-
 const samples = (): Level[] => sampleLevels(rulesOf(tuning));
-const buildLevel = (): Level =>
-  (sample !== null ? samples()[sample] : undefined) ?? generate(seed, tuning);
-const snapshot = (game: GameState): Map<number, number> => {
-  const cells = new Map<number, number>();
-  game.belt.forEach((block, cell) => block && cells.set(block.id, cell));
-  return cells;
-};
+const freeLevel = (): Level => (sample !== null ? samples()[sample] : undefined) ?? generate(seed, tuning);
 
-let level: Level;
-try {
-  level = buildLevel();
-} catch {
-  // Saved or URL settings that cannot make a level: start from the defaults instead.
-  tuning = defaultTuning;
-  level = buildLevel();
+// ---------------------------------------------------------------------------------------------
+// The game on screen
+// ---------------------------------------------------------------------------------------------
+
+/** A level is always loaded, so there is a board behind every screen. */
+let runner: Runner = createRunner(generate(1, defaultTuning));
+let speed = 1;
+let paused = false;
+let hoverPoint: Point | null = null;
+/** Last pick that was not allowed, flashed for a moment so the tap is not silently ignored. */
+let refused: { hit: BlockHit; until: number } | null = null;
+let effects: (Effect & { start: number })[] = [];
+/** When the end screen of the game just finished is due; null while playing. */
+let endScreenAt: number | null = null;
+let endScreenShown = false;
+
+function begin(level: Level): void {
+  runner = createRunner(level);
+  resetShell();
 }
-/** How hard the current level is for the automatic players; measured once per level. */
-let rating: Rating = rate(level);
-let state = createGame(level);
-let previousCells = snapshot(state);
-let accumulator = 0;
-
-/** Stars earned on the campaign level just won, against its target; null until then. */
-let result: { stars: number; target: number } | null = null;
-
-/** Picks made since the level started, kept so the position can be shared and replayed. */
-let moves: Move[] = [];
 
 function restart(): void {
-  state = createGame(level);
-  previousCells = snapshot(state);
-  accumulator = 0;
+  runner.restart();
+  resetShell();
+  screens.hide();
+}
+
+function resetShell(): void {
+  effects = [];
   refused = null;
-  moves = [];
-  result = null;
+  paused = false;
+  endScreenAt = null;
+  endScreenShown = false;
 }
 
-/** Picks through the game and remembers the move; false if the pick is not allowed. */
-function play(container: number, count: number): boolean {
-  const tickNow = state.ticks;
-  if (!pick(state, container, count)) return false;
-  moves.push({ tick: tickNow, container, count });
-  return true;
-}
-
-// A link can carry a position: replay its picks at the steps they were made, stop where it stopped,
-// and wait there paused. The simulation is deterministic, so this is the exact same state.
-const shared = readPosition(params);
-if (shared) {
-  const due = (): void => {
-    for (const move of shared.moves) if (move.tick === state.ticks) play(move.container, move.count);
-  };
-  while (state.ticks < shared.ticks && state.status !== 'outOfLaps') {
-    due();
-    previousCells = snapshot(state);
-    tick(state);
-  }
-  due();
-  paused = true;
-}
-
-/** Leaving the shared position: its replay must not come back on the next reload. */
-function forgetPosition(): void {
-  params.delete('at');
-  params.delete('replay');
-}
-
-/** Moves to a campaign level, remembers it as the player's progress, and starts it. */
-function playCampaign(stage: number, levelIndex: number): void {
-  aimAtCampaign(stage, levelIndex);
-  if (campaign) {
-    save.stage = campaign.stage;
-    save.level = campaign.level;
-    writeSave(save);
-  }
-  history.replaceState(null, '', location.pathname);
+/** Rewrites the address to these parameters, or to none. */
+function setAddress(search: URLSearchParams | null): void {
   for (const key of [...params.keys()]) params.delete(key);
-  level = buildLevel();
-  rating = rate(level);
-  restart();
+  search?.forEach((value, key) => params.set(key, value));
+  history.replaceState(null, '', search ? `?${params}` : location.pathname);
 }
 
-/** The campaign level `delta` steps away, running on into the neighboring stages. */
-function campaignStep(from: { stage: number; level: number }, delta: number): { stage: number; level: number } | null {
-  const level = from.level + delta;
-  if (level >= 0 && level < (stageLevels[from.stage] ?? []).length) return { stage: from.stage, level };
-  const stage = from.stage + Math.sign(delta);
-  if (stage < 0 || stage >= stages.length) return null;
-  return { stage, level: delta > 0 ? 0 : (stageLevels[stage] ?? []).length - 1 };
-}
+// ---------------------------------------------------------------------------------------------
+// Campaign
+// ---------------------------------------------------------------------------------------------
 
-function changeLevel(delta: number): void {
-  if (campaign) {
-    const next = campaignStep(campaign, delta);
-    if (next) return playCampaign(next.stage, next.level);
-    if (delta > 0) {
-      card = t.campaignComplete;
-    }
-    return restart();
+const levelOpen = (stage: number, level: number): boolean =>
+  everythingOpen || isLevelOpen(save.stars, stageLevels, stage, level);
+
+function playCampaign(stage: number, level: number): void {
+  const entered = stages[stage];
+  const entry = stageLevels[stage]?.[level];
+  if (!entered || !entry) return;
+  mode = { kind: 'campaign', stage, level };
+  tuning = tuningOfStage(entered, tuning);
+  seed = entry.seed;
+  sample = null;
+  rating = null;
+  setAddress(null);
+  begin(generate(seed, tuning));
+
+  // The first level of a stage opens on what the stage introduces.
+  const text = t.stages[entered.id];
+  if (level === 0) {
+    screens.show({
+      kind: 'message',
+      title: t.stageTitle(stage + 1, text.name),
+      text: text.intro,
+      actions: [{ label: t.start, primary: true, run: () => screens.hide() }],
+    });
+  } else {
+    screens.hide();
   }
+}
+
+function showHome(): void {
+  const resumeAt = firstUnwon(save.stars, stageLevels);
+  const total = stages.reduce((sum, _, stage) => sum + stageStars(save.stars, stageLevels, stage), 0);
+  screens.show({
+    kind: 'home',
+    continueLabel: t.continueAt(resumeAt.stage + 1, resumeAt.level + 1),
+    stars: t.totalStars(total, stages.length * STAGE_LENGTH * 3),
+    onContinue: () => playCampaign(resumeAt.stage, resumeAt.level),
+    onLevels: showLevels,
+    onFreePlay: () => {
+      playFree();
+      panel.open();
+    },
+  });
+}
+
+function showLevels(): void {
+  const rows: StageRow[] = stages.map((stage, s) => {
+    const levels = stageLevels[s] ?? [];
+    const open = everythingOpen || isStageOpen(save.stars, stageLevels, s);
+    return {
+      title: t.stageTitle(s + 1, t.stages[stage.id].name),
+      stars: t.stageStars(stageStars(save.stars, stageLevels, s), levels.length * 3),
+      locked: open ? null : t.stageLocked(Math.min(WINS_TO_OPEN_NEXT_STAGE, (stageLevels[s - 1] ?? []).length)),
+      levels: levels.map((_, l) => ({
+        number: l + 1,
+        stars: starsOn(save.stars, stageLevels, s, l),
+        open: levelOpen(s, l),
+        play: () => playCampaign(s, l),
+      })),
+    };
+  });
+  screens.show({ kind: 'levels', stages: rows, onBack: showHome });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Free play
+// ---------------------------------------------------------------------------------------------
+
+function playFree(): void {
+  mode = { kind: 'free' };
+  let level: Level;
+  try {
+    level = freeLevel();
+  } catch {
+    // Saved or URL settings that cannot make a level: start from the defaults instead.
+    tuning = defaultTuning;
+    level = freeLevel();
+  }
+  rating = rate(level);
+  begin(level);
+  screens.hide();
+}
+
+/** Moves to another free-play level, stepping over the seeds no automatic player could win. */
+function changeFreeLevel(delta: number): void {
   const count = samples().length;
+  const next = new URLSearchParams();
   if (sample !== null && sample < count) {
     sample = (sample + delta + count) % count;
-    params.set('sample', String(sample));
-    level = buildLevel();
-    rating = rate(level);
+    next.set('sample', String(sample));
   } else {
-    // Generated levels are not all winnable: step over the seeds no automatic player could win.
     for (let tries = 0; tries < SKIP_LIMIT; tries++) {
       seed += delta;
-      level = buildLevel();
-      rating = rate(level);
-      if (rating.winnable) break;
+      if (rate(freeLevel()).winnable) break;
     }
-    params.set('seed', String(seed));
+    next.set('seed', String(seed));
   }
-  forgetPosition();
-  history.replaceState(null, '', `?${params}`);
-  restart();
+  setAddress(next);
+  playFree();
 }
+
+/** Moves along the campaign without having to win, for testing with the keyboard. */
+function changeCampaignLevel(stage: number, level: number, delta: number): void {
+  const count = (stageLevels[stage] ?? []).length;
+  if (level + delta >= 0 && level + delta < count) return playCampaign(stage, level + delta);
+  const other = stage + Math.sign(delta);
+  if (other >= 0 && other < stages.length) playCampaign(other, delta > 0 ? 0 : (stageLevels[other] ?? []).length - 1);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Screens
+// ---------------------------------------------------------------------------------------------
+
+const screens = createScreens({
+  onMenu: showMenu,
+  onRestart: restart,
+  onLab: () => panel.open(),
+  onSoundToggle: () => {
+    sound.setMuted(!sound.muted);
+    save.muted = sound.muted;
+    writeSave(save);
+  },
+  isSoundOn: () => !sound.muted,
+  onPress: () => sound.play('tap'),
+});
 
 const panel = createConfigPanel({
   current: () => ({
     tuning,
     seed,
     sample: sample !== null && sample < samples().length ? sample : null,
-    position: { ticks: state.ticks, moves },
+    position: runner.position,
   }),
   apply(next, nextSeed) {
-    let generated: Level;
     try {
-      generated = generate(nextSeed, next);
+      generate(nextSeed, next);
     } catch (error) {
       if (error instanceof TooManyContainers) return t.tooManyContainers(error.beltSize, error.containers);
       return t.cannotMakeLevel;
     }
-    campaign = null;
-    card = null;
     tuning = next;
     seed = nextSeed;
     sample = null;
     saveSettings(tuning);
-    // The panel now owns the settings: drop URL overrides so a reload shows the same game.
-    for (const field of tuningFields) params.delete(field.key);
-    params.delete('sample');
-    forgetPosition();
-    params.set('seed', String(seed));
-    history.replaceState(null, '', `?${params}`);
-    level = generated;
-    rating = rate(level);
-    restart();
+    // The panel now owns the settings: the address only keeps the seed, so a reload shows the same game.
+    setAddress(new URLSearchParams({ seed: String(seed) }));
+    playFree();
     return null;
-  },
-  campaignInfo: () => ({
-    stages: stages.map((stage, i) =>
-      t.stageLine(i + 1, t.stages[stage.id].name, stageStars(i), (stageLevels[i] ?? []).length * 3),
-    ),
-    total: t.totalStars(
-      stages.reduce((sum, _, i) => sum + stageStars(i), 0),
-      stages.length * STAGE_LENGTH * 3,
-    ),
-  }),
-  campaign(stage) {
-    if (stage === null) playCampaign(save.stage, save.level);
-    else playCampaign(stage, 0);
   },
 });
 
+/** Where "leave this level" goes: the level list in the campaign, the home screen in free play. */
+const leave = (): Action =>
+  mode.kind === 'campaign' ? { label: t.levels, run: showLevels } : { label: t.home, run: showHome };
+
+function showMenu(): void {
+  paused = true;
+  screens.show({
+    kind: 'message',
+    title: t.paused,
+    actions: [
+      { label: t.resume, primary: true, run: resume },
+      { label: t.restart, run: restart },
+      leave(),
+      ...(mode.kind === 'campaign' ? [{ label: t.home, run: showHome }] : []),
+    ],
+  });
+}
+
+function resume(): void {
+  paused = false;
+  screens.hide();
+}
+
+function showEnd(): void {
+  const { state } = runner;
+  if (isLost(state.status)) {
+    sound.play('lose');
+    return screens.show({
+      kind: 'message',
+      title: state.status === 'outOfLaps' ? t.tooManyLaps : t.jammed,
+      actions: [{ label: t.retry, primary: true, run: restart }, leave()],
+    });
+  }
+
+  sound.play('win');
+  if (mode.kind === 'free') {
+    return screens.show({
+      kind: 'message',
+      title: t.won,
+      actions: [{ label: t.next, primary: true, run: () => changeFreeLevel(1) }, { label: t.replay, run: restart }, leave()],
+    });
+  }
+
+  // A campaign level won: count the stars and keep the best ever earned on it.
+  const { stage, level } = mode;
+  const entry = stageLevels[stage]?.[level];
+  if (!entry) return;
+  const stars = starsFor(state.picks, entry.target);
+  const key = levelKey(stage, entry);
+  if (stars > (save.stars[key] ?? 0)) {
+    save.stars[key] = stars;
+    writeSave(save);
+  }
+
+  const after = levelAfter(stageLevels, stage, level);
+  const next = after && levelOpen(after.stage, after.level) ? after : null;
+  const finished = after === null;
+  screens.show({
+    kind: 'message',
+    title: finished ? t.campaignComplete.title : t.won,
+    stars,
+    text: finished ? t.campaignComplete.text : t.result(state.picks, entry.target),
+    actions: [
+      ...(next ? [{ label: t.next, primary: true, run: () => playCampaign(next.stage, next.level) }] : []),
+      { label: t.replay, primary: next === null, run: restart },
+      leave(),
+    ],
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Input
+// ---------------------------------------------------------------------------------------------
+
+const busy = (): boolean => screens.isOpen() || panel.isOpen();
+const layoutNow = (): Layout => computeLayout(viewport, runner.level, BAR_HEIGHT);
+
 attachPointer(canvas, {
   onTap(point) {
-    if (panel.isOpen()) return;
-    if (card) {
-      card = null;
-      return;
-    }
-    if (state.status === 'won') return changeLevel(1);
-    if (isLost(state.status)) return restart();
-    const hit = hitContainerBlock(computeLayout(viewport, level), state.containers, point);
-    const container = hit && state.containers[hit.container];
-    if (hit && container && !play(hit.container, container.blocks.length - hit.index)) {
+    if (busy() || runner.state.status !== 'playing') return;
+    const hit = hitContainerBlock(layoutNow(), runner.state.containers, point);
+    const container = hit && runner.state.containers[hit.container];
+    if (!hit || !container) return;
+    if (runner.play(hit.container, container.blocks.length - hit.index)) {
+      sound.play('pick');
+    } else {
+      sound.play('refuse');
       refused = { hit, until: performance.now() + REFUSAL_FLASH_MS };
     }
   },
@@ -291,13 +392,17 @@ attachPointer(canvas, {
 
 window.addEventListener('keydown', (event) => {
   if (panel.isOpen() || event.target instanceof HTMLInputElement) return;
+  if (event.key === 'Escape' && !screens.isOpen()) return showMenu();
+  if (screens.isOpen()) return;
+  const step = (delta: number): void =>
+    mode.kind === 'campaign' ? changeCampaignLevel(mode.stage, mode.level, delta) : changeFreeLevel(delta);
   switch (event.key) {
     case 'r':
       return restart();
     case 'n':
-      return changeLevel(1);
+      return step(1);
     case 'b':
-      return changeLevel(-1);
+      return step(-1);
     case ' ':
       paused = !paused;
       return;
@@ -311,75 +416,120 @@ window.addEventListener('keydown', (event) => {
   }
 });
 
+// ---------------------------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------------------------
+
+/** Sounds and flourishes for what the game just did. */
+function react(events: GameEvent[], now: number): void {
+  for (const event of events) {
+    if (event.kind === 'sorted' && event.cargo.kind === 'block') sound.play('sort', 1 + event.place * 0.07);
+    if (event.kind === 'dumped') sound.play('dump');
+    if (event.kind === 'completed' || event.kind === 'unlocked') {
+      sound.play(event.kind === 'completed' ? 'complete' : 'unlock');
+      effects.push({ kind: event.kind, container: event.container, age: 0, start: now });
+    }
+  }
+}
+
 let last = performance.now();
 
 function frame(now: number): void {
   // Fixed-step simulation; long gaps (background tab) are not replayed.
   const elapsed = Math.min((now - last) / 1000, 0.25);
   last = now;
-  if (!paused && !panel.isOpen() && !card) {
-    accumulator += elapsed * tuning.ticksPerSecond * speed;
-    while (accumulator >= 1) {
-      previousCells = snapshot(state);
-      tick(state);
-      accumulator -= 1;
+  if (!paused && !busy()) react(runner.advance(elapsed * tuning.ticksPerSecond * speed), now);
+
+  const { state } = runner;
+  if (state.status !== 'playing' && !endScreenShown) {
+    endScreenAt ??= now + END_SCREEN_DELAY_MS;
+    if (now >= endScreenAt && !busy()) {
+      endScreenShown = true;
+      showEnd();
     }
   }
 
-  // A campaign level just won: count the stars and keep the best ever earned on it.
-  const target = campaign ? stageLevels[campaign.stage]?.[campaign.level]?.target : undefined;
-  if (campaign && target !== undefined && state.status === 'won' && !result) {
-    result = { stars: starsFor(state.picks, target), target };
-    const key = starsKey(campaign.stage, seed);
-    if (result.stars > (save.stars[key] ?? 0)) {
-      save.stars[key] = result.stars;
-      writeSave(save);
-    }
-  }
-
-  const layout = computeLayout(viewport, level);
+  effects = effects
+    .map((effect) => ({ ...effect, age: (now - effect.start) / EFFECT_MS }))
+    .filter((effect) => effect.age < 1);
   if (refused && now >= refused.until) refused = null;
-  const hover =
-    refused?.hit ??
-    (hoverPoint && state.status === 'playing' ? hitContainerBlock(layout, state.containers, hoverPoint) : null);
+
+  const layout = layoutNow();
+  const pointed = hoverPoint && state.status === 'playing' && !busy() ? hoverPoint : null;
+  const hover = refused?.hit ?? (pointed ? hitContainerBlock(layout, state.containers, pointed) : null);
   const hovered = hover ? state.containers[hover.container] : undefined;
-  const capacity = beltCapacity(state);
-  const botWins = Object.values(rating.wins).reduce((sum, wins) => sum + wins, 0);
-  const stage = campaign ? stages[campaign.stage] : undefined;
-  const name =
-    campaign && stage
-      ? t.hudCampaign(
-          campaign.stage + 1,
-          stages.length,
-          t.stages[stage.id].name,
-          campaign.level + 1,
-          (stageLevels[campaign.stage] ?? []).length,
-        )
-      : sample !== null && sample < samples().length
-        ? t.hudSample(sample)
-        : t.hudSeed(seed);
-  const hud = [
-    name,
-    t.hudRating(t.grades[rating.grade], botWins, rating.games),
-    t.hudPicks(state.picks, target),
-    t.hudBelt(capacity - freeCells(state), capacity),
-    ...(paused ? [t.paused] : []),
-    ...(speed === 1 ? [] : [`x${speed.toFixed(2)}`]),
-  ].join(' · ');
 
   draw(ctx, viewport, {
     state,
     layout,
-    previousCells,
-    alpha: accumulator,
+    previousCells: runner.previousCells,
+    lastEvents: runner.lastEvents,
+    alpha: runner.alpha,
     hover,
     hoverLegal: !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index),
+    effects,
+    top: BAR_HEIGHT,
     time: now,
-    card,
-    result,
-    hud,
   });
+  updateBar();
   requestAnimationFrame(frame);
+}
+
+function updateBar(): void {
+  const { state } = runner;
+  const capacity = beltCapacity(state);
+  const belt = t.barBelt(capacity - freeCells(state), capacity);
+  const extras = [...(paused ? [t.paused] : []), ...(speed === 1 ? [] : [`x${speed.toFixed(2)}`])];
+
+  if (mode.kind === 'campaign') {
+    const stage = stages[mode.stage];
+    const levels = stageLevels[mode.stage] ?? [];
+    return screens.setBar({
+      title: t.barCampaign(mode.stage + 1, mode.level + 1, levels.length),
+      detail: [stage ? t.stages[stage.id].name : '', ...extras].join(' · '),
+      picks: t.barPicks(state.picks, levels[mode.level]?.target),
+      belt,
+      lab: false,
+    });
+  }
+  const wins = rating ? Object.values(rating.wins).reduce((sum, n) => sum + n, 0) : 0;
+  screens.setBar({
+    title: sample !== null && sample < samples().length ? t.barSample(sample) : t.barSeed(seed),
+    detail: [...(rating ? [t.barRating(t.grades[rating.grade], wins, rating.games)] : []), ...extras].join(' · '),
+    picks: t.barPicks(state.picks, undefined),
+    belt,
+    lab: true,
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------------------------
+
+// The address decides where the game opens:
+// - a level or a setting (`?seed=`, `?colors=`, a share link): free play, replaying a shared position;
+// - `?stage=2&level=3`: that campaign level;
+// - nothing: the home screen, over the level the player would continue with.
+const asksForFreePlay = ['seed', 'sample', 'at', ...tuningFields.map((field) => field.key)].some((key) =>
+  params.has(key),
+);
+const stageParam = intParam('stage');
+
+if (asksForFreePlay) {
+  const shared = readPosition(params);
+  playFree();
+  if (shared) {
+    runner.replay(shared);
+    paused = true;
+  }
+} else if (stageParam !== null) {
+  const stage = Math.min(Math.max(stageParam - 1, 0), stages.length - 1);
+  const lastLevel = (stageLevels[stage] ?? []).length - 1;
+  playCampaign(stage, Math.min(Math.max((intParam('level') ?? 1) - 1, 0), lastLevel));
+} else {
+  const resumeAt = firstUnwon(save.stars, stageLevels);
+  playCampaign(resumeAt.stage, resumeAt.level);
+  showHome();
 }
 
 requestAnimationFrame(frame);

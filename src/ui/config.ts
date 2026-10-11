@@ -1,30 +1,16 @@
+import type { Position } from '../app/runner';
+import { shareLink } from '../app/share';
 import { t } from '../i18n';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from '../tuning';
-
-/** A pick, and the simulation step it was made at: enough, with the level, to replay a game exactly. */
-export interface Move {
-  tick: number;
-  container: number;
-  count: number;
-}
-
-/** Where a game stands: the steps simulated so far and the picks made on the way. */
-export interface Position {
-  ticks: number;
-  moves: Move[];
-}
 
 export interface ConfigPanelOptions {
   current(): { tuning: Tuning; seed: number; sample: number | null; position: Position };
   /** Starts a level with these settings; returns a message if they cannot be used. */
   apply(tuning: Tuning, seed: number): string | null;
-  /** The campaign as it stands: a line per stage, in order, and the player's total. */
-  campaignInfo(): { stages: string[]; total: string };
-  /** Plays the campaign: from the first level of a stage, or where the player left it if null. */
-  campaign(stage: number | null): void;
 }
 
 export interface ConfigPanel {
+  open(): void;
   isOpen(): boolean;
 }
 
@@ -39,39 +25,8 @@ const el = <K extends keyof HTMLElementTagNameMap>(
   return node;
 };
 
-/**
- * Address of the page with the level and every setting spelled out as URL parameters, and
- * optionally the position reached: opening it replays the picks and stops at the same step.
- */
-export function shareLink(tuning: Tuning, seed: number, sample: number | null, position?: Position): string {
-  const params = new URLSearchParams(sample === null ? { seed: String(seed) } : { sample: String(sample) });
-  if (position) {
-    params.set('at', String(position.ticks));
-    params.set('replay', position.moves.map((m) => `${m.tick}.${m.container}.${m.count}`).join('_'));
-  }
-  for (const field of tuningFields) {
-    const value = tuning[field.key];
-    params.set(field.key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value));
-  }
-  return `${location.origin}${location.pathname}?${params}`;
-}
-
-/** Reads back the position carried by a link made with `shareLink`, if any. */
-export function readPosition(params: URLSearchParams): Position | null {
-  const ticks = Number(params.get('at') ?? NaN);
-  if (!Number.isInteger(ticks) || ticks < 0) return null;
-  const moves = (params.get('replay') ?? '')
-    .split('_')
-    .map((entry) => entry.split('.').map(Number))
-    .filter((parts) => parts.length === 3 && parts.every(Number.isInteger))
-    .map(([tick = 0, container = 0, count = 0]) => ({ tick, container, count }));
-  return { ticks, moves };
-}
-
-/** Settings button and panel, as plain DOM over the canvas. */
+/** The settings of free play: the shape of the level, its constraints, and links to share it. */
 export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
-  const toggle = el('button', 'config-toggle', t.settings);
-  toggle.type = 'button';
   const panel = el('form', 'config-panel');
   panel.hidden = true;
 
@@ -86,15 +41,6 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
 
   panel.append(el('h2', '', t.settings));
 
-  // Campaign: resume it, or start again from any stage.
-  panel.append(el('h3', '', t.campaign));
-  const stage = el('select');
-  const play = el('button', '', t.play);
-  play.type = 'button';
-  const campaignRow = el('div', 'config-share');
-  campaignRow.append(stage, play);
-  const total = el('p', 'config-keys');
-  panel.append(campaignRow, total, el('h3', '', t.freePlay));
   const seed = el('input');
   seed.type = 'number';
   seed.step = '1';
@@ -160,10 +106,6 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     panel.hidden = !open;
     error.textContent = '';
     if (open) {
-      const info = options.campaignInfo();
-      stage.replaceChildren(new Option(t.resume, ''));
-      info.stages.forEach((line, i) => stage.append(new Option(line, String(i))));
-      total.textContent = info.total;
       const { tuning, seed: current } = options.current();
       fill(tuning);
       seed.value = String(current);
@@ -185,13 +127,8 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   };
   copyLevel.addEventListener('click', () => shareTo(copyLevel, false));
   copyPosition.addEventListener('click', () => shareTo(copyPosition, true));
-  toggle.addEventListener('click', () => setOpen(!opened));
   close.addEventListener('click', () => setOpen(false));
   defaults.addEventListener('click', () => fill(defaultTuning));
-  play.addEventListener('click', () => {
-    options.campaign(stage.value === '' ? null : Number(stage.value));
-    setOpen(false);
-  });
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const values: Record<string, unknown> = {};
@@ -205,6 +142,6 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
     else setOpen(false);
   });
 
-  document.body.append(toggle, panel);
-  return { isOpen: () => opened };
+  document.body.append(panel);
+  return { open: () => setOpen(true), isOpen: () => opened };
 }

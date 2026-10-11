@@ -8,7 +8,7 @@ import {
   reservedColor,
   travelLimit,
 } from '../core/rules';
-import type { BeltItem, Container, GameState } from '../core/types';
+import type { BeltItem, Container, GameEvent, GameState } from '../core/types';
 import { t } from '../i18n';
 import type { Viewport } from './canvas';
 import type { BlockHit, Layout } from './layout';
@@ -34,26 +34,38 @@ import {
   WARNING,
 } from './shapes';
 
+/** A short-lived flourish on a container, `age` going from 0 to 1 over its life. */
+export interface Effect {
+  kind: 'completed' | 'unlocked';
+  container: number;
+  age: number;
+}
+
 /** Everything one frame shows. */
 export interface Scene {
   state: GameState;
   layout: Layout;
   /** Belt cell of each item before the last tick, by item id. */
   previousCells: Map<number, number>;
+  /** What the last tick did: items sorted then are drawn on their way into their container. */
+  lastEvents: GameEvent[];
   /** Progress from the last tick to the next one, in [0, 1). */
   alpha: number;
   hover: BlockHit | null;
   hoverLegal: boolean;
-  hud: string;
+  effects: Effect[];
+  /** Height of the bar above the board, under which the fill order is shown. */
+  top: number;
   /** Clock for pulsing highlights, in milliseconds. */
   time: number;
-  /** A message shown over the board until the next tap. */
-  card: { title: string; text: string } | null;
-  /** Stars earned on the level just won, and the target they were measured against. */
-  result: { stars: number; target: number } | null;
 }
 
 type Ctx = CanvasRenderingContext2D;
+
+type Sorted = Extract<GameEvent, { kind: 'sorted' }>;
+
+/** Ease-out: fast at first, settling at the end. */
+const ease = (x: number): number => 1 - (1 - x) * (1 - x);
 
 export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
   ctx.globalAlpha = 1;
@@ -62,12 +74,15 @@ export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
 
   drawBelt(ctx, scene);
   const next = nextInOrder(scene.state);
-  scene.state.containers.forEach((container, index) => drawContainer(ctx, scene, container, index, container === next));
+  const arriving = scene.lastEvents.filter((event): event is Sorted => event.kind === 'sorted');
+  scene.state.containers.forEach((container, index) => {
+    const landing = arriving.filter((event) => event.container === index);
+    drawContainer(ctx, scene, container, index, container === next, landing);
+  });
   scene.state.belt.forEach((item, cell) => item && drawBeltItem(ctx, scene, item, cell));
-  drawHud(ctx, scene);
-
-  if (scene.card) drawCard(ctx, viewport, scene.card);
-  else if (scene.state.status !== 'playing') drawOutcome(ctx, viewport, scene);
+  for (const event of arriving) drawArrival(ctx, scene, event);
+  for (const effect of scene.effects) drawEffect(ctx, scene, effect);
+  drawFillOrder(ctx, scene);
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -136,9 +151,20 @@ function drawLapsLeft(ctx: Ctx, x: number, y: number, size: number, laps: number
 // Containers
 // ---------------------------------------------------------------------------------------------
 
-function drawContainer(ctx: Ctx, scene: Scene, container: Container, index: number, isNext: boolean): void {
+function drawContainer(
+  ctx: Ctx,
+  scene: Scene,
+  container: Container,
+  index: number,
+  isNext: boolean,
+  landing: Sorted[],
+): void {
   if (isNext) drawFillNow(ctx, scene, container);
-  for (let place = 0; place < container.capacity; place++) drawPlace(ctx, scene, container, index, place);
+  for (let place = 0; place < container.capacity; place++) {
+    // A block still on its way in is drawn flying, not in its place.
+    const inFlight = landing.some((event) => event.cargo.kind === 'block' && event.place === place);
+    drawPlace(ctx, scene, container, index, place, inFlight);
+  }
   if (completionBarred(scene.state, container)) drawNoEntry(ctx, scene, container);
   if (isLocked(container)) drawPadlock(ctx, scene, container);
   if (container.key !== null) drawHiddenKey(ctx, scene, container);
@@ -171,10 +197,17 @@ function drawFillNow(ctx: Ctx, { layout, time }: Scene, container: Container): v
  * One place of a container: the block in it, or an empty outline. A place with a goal is
  * outlined in the color it expects, whatever sits there.
  */
-function drawPlace(ctx: Ctx, scene: Scene, container: Container, index: number, place: number): void {
+function drawPlace(
+  ctx: Ctx,
+  scene: Scene,
+  container: Container,
+  index: number,
+  place: number,
+  inFlight: boolean,
+): void {
   const { slotSize } = scene.layout;
   const p = scene.layout.containerBlock(container, place);
-  const color = container.blocks[place];
+  const color = inFlight ? undefined : container.blocks[place];
   const expected = container.goal?.[place];
   const tint = expected === undefined ? NEUTRAL : colorOf(expected);
   const outline = Math.max(1.5, slotSize * 0.06);
@@ -281,23 +314,69 @@ function drawLeaving(ctx: Ctx, { layout }: Scene, container: Container): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Texts over the board
+// Movement and flourishes
 // ---------------------------------------------------------------------------------------------
 
-/** The status line, and under it the fill order when that rule is on. */
-function drawHud(ctx: Ctx, { state, hud }: Scene): void {
-  ctx.textBaseline = 'middle';
-  ctx.font = '14px system-ui, sans-serif';
-  ctx.fillStyle = TEXT_DIM;
-  ctx.textAlign = 'left';
-  ctx.fillText(hud, 12, 16);
-  if (!state.rules.fillOrder) return;
+/** An item sorted by the last tick, on its way from the belt to its place, or to the lock it opens. */
+function drawArrival(ctx: Ctx, { state, layout, alpha }: Scene, event: Sorted): void {
+  const container = state.containers[event.container];
+  if (!container) return;
+  const from = layout.beltPoint(event.fromCell);
+  const isBlock = event.cargo.kind === 'block';
+  const to = layout.containerBlock(container, isBlock ? event.place : container.capacity - 1);
+  const progress = ease(alpha);
+  const size = layout.blockSize * 0.9 + (layout.slotSize * 0.86 - layout.blockSize * 0.9) * progress;
+  // A key vanishes into its lock.
+  ctx.globalAlpha = isBlock ? 1 : 1 - progress;
+  cargo(ctx, from.x + (to.x - from.x) * progress, from.y + (to.y - from.y) * progress, size, event.cargo);
+  ctx.globalAlpha = 1;
+}
 
-  // The containers to fill, in order, shown by their color: filled ones fade, the next is outlined.
+/** A container just completed glows along its length; a lock just opened bursts into a ring. */
+function drawEffect(ctx: Ctx, { state, layout }: Scene, effect: Effect): void {
+  const container = state.containers[effect.container];
+  if (!container) return;
+  const { slotSize } = layout;
+  const fade = 1 - effect.age;
+  ctx.globalAlpha = fade;
+  ctx.strokeStyle = TEXT;
+  if (effect.kind === 'completed') {
+    const from = layout.containerBlock(container, 0);
+    const to = layout.containerBlock(container, container.capacity - 1);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = slotSize * (1.1 + 0.5 * effect.age);
+    ctx.globalAlpha = fade * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(from.x, from.y);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    ctx.lineCap = 'butt';
+  } else {
+    const p = layout.containerBlock(container, container.capacity - 1);
+    ctx.lineWidth = Math.max(2, slotSize * 0.08 * fade);
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, slotSize * (0.5 + 0.9 * ease(effect.age)), 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fill order
+// ---------------------------------------------------------------------------------------------
+
+/** Under the top bar: the containers to fill, in order, by their color. Filled ones fade, the next is outlined. */
+function drawFillOrder(ctx: Ctx, { state, top }: Scene): void {
+  if (!state.rules.fillOrder) return;
   const chip = 20;
   const gap = 8;
+  const y = top + 17;
   const next = nextInOrder(state);
-  ctx.fillText(t.fillOrder, 12, 43);
+  ctx.textBaseline = 'middle';
+  ctx.textAlign = 'left';
+  ctx.font = '14px system-ui, sans-serif';
+  ctx.fillStyle = TEXT_DIM;
+  ctx.fillText(t.fillOrder, 12, y);
   const start = 12 + ctx.measureText(t.fillOrder).width + 12 + chip / 2;
   state.order.forEach((index, i) => {
     const container = state.containers[index];
@@ -305,68 +384,13 @@ function drawHud(ctx: Ctx, { state, hud }: Scene): void {
     if (!container || color === undefined) return;
     const cx = start + i * (chip + gap);
     ctx.globalAlpha = isComplete(container) ? 0.3 : 1;
-    block(ctx, cx, 43, chip, color);
+    block(ctx, cx, y, chip, color);
     ctx.globalAlpha = 1;
     if (container === next) {
-      square(ctx, cx, 43, chip + 5);
+      square(ctx, cx, y, chip + 5);
       ctx.strokeStyle = TEXT;
       ctx.lineWidth = 2;
       ctx.stroke();
     }
   });
-}
-
-/** A message card: title, then the text wrapped to a comfortable width. */
-function drawCard(ctx: Ctx, viewport: Viewport, card: { title: string; text: string }): void {
-  const unit = Math.min(viewport.width, viewport.height);
-  const size = Math.max(Math.round(unit / 30), 15);
-  const width = Math.min(viewport.width - 48, size * 26);
-  ctx.fillStyle = 'rgba(10, 11, 15, 0.82)';
-  ctx.fillRect(0, 0, viewport.width, viewport.height);
-
-  ctx.font = `${size}px system-ui, sans-serif`;
-  const lines: string[] = [];
-  let line = '';
-  for (const word of card.text.split(' ')) {
-    const longer = line ? `${line} ${word}` : word;
-    if (line && ctx.measureText(longer).width > width) {
-      lines.push(line);
-      line = word;
-    } else {
-      line = longer;
-    }
-  }
-  lines.push(line);
-
-  const top = viewport.height / 2 - (lines.length * size * 1.4) / 2;
-  label(ctx, card.title, viewport.width / 2, top - size * 2.2, size * 1.7, TEXT);
-  ctx.font = `${size}px system-ui, sans-serif`;
-  ctx.fillStyle = TEXT;
-  lines.forEach((text, i) => ctx.fillText(text, viewport.width / 2, top + i * size * 1.4));
-  ctx.fillStyle = TEXT_DIM;
-  ctx.fillText(t.tapToContinue, viewport.width / 2, top + (lines.length + 1.2) * size * 1.4);
-}
-
-/** The end of a game: won or lost, the stars if any, and what a tap does next. */
-function drawOutcome(ctx: Ctx, viewport: Viewport, { state, result }: Scene): void {
-  const unit = Math.min(viewport.width, viewport.height);
-  const won = state.status === 'won';
-  ctx.fillStyle = 'rgba(10, 11, 15, 0.65)';
-  ctx.fillRect(0, 0, viewport.width, viewport.height);
-  const title = won ? t.won : state.status === 'outOfLaps' ? t.tooManyLaps : t.jammed;
-  label(ctx, title, viewport.width / 2, viewport.height / 2, unit / 9, TEXT);
-  ctx.font = `${Math.round(unit / 26)}px system-ui, sans-serif`;
-
-  let below = viewport.height / 2 + unit / 9;
-  if (won && result) {
-    // Three stars, the earned ones filled, then how the picks compare to the target.
-    const radius = unit / 22;
-    for (let i = 0; i < 3; i++) star(ctx, viewport.width / 2 + (i - 1) * radius * 2.6, below, radius, i < result.stars);
-    below += radius * 2.4;
-    ctx.fillStyle = TEXT_DIM;
-    ctx.fillText(t.result(state.picks, result.target), viewport.width / 2, below);
-    below += unit / 20;
-  }
-  ctx.fillStyle = TEXT_DIM;
-  ctx.fillText(won ? t.tapNext : t.tapRetry, viewport.width / 2, below);
 }

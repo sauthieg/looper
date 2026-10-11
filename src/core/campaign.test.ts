@@ -1,6 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { fewestPicks, rate } from './bot';
-import { fitsStage, selectSeeds, STAGE_LENGTH, stages, starsFor } from './campaign';
+import {
+  firstUnwon,
+  fitsStage,
+  isLevelOpen,
+  isStageOpen,
+  levelAfter,
+  selectSeeds,
+  STAGE_LENGTH,
+  stages,
+  stageStars,
+  starsFor,
+  type LevelList,
+  type Stars,
+} from './campaign';
 import { stageLevels } from './campaign.levels';
 import { generateLevel } from './generator';
 
@@ -71,5 +84,49 @@ describe.skipIf(env.CAMPAIGN_WRITE)('campaign', () => {
 
   it('gives three stars at the target, two within half as many picks again, one beyond', () => {
     expect([8, 10, 11, 15, 16].map((picks) => starsFor(picks, 10))).toEqual([3, 3, 2, 2, 1]);
+  });
+});
+
+describe('progress', () => {
+  // Two stages of six levels and a last one of two, with seeds 1, 2, 3, ...
+  const levels: LevelList = [6, 6, 2].map((count) => Array.from({ length: count }, (_, i) => ({ seed: i + 1, target: 10 })));
+  const won = (...entries: [stage: number, level: number, stars: number][]): Stars =>
+    Object.fromEntries(entries.map(([stage, level, stars]) => [`${stage}:${level + 1}`, stars]));
+  const firstFive = (stage: number): [number, number, number][] => [0, 1, 2, 3, 4].map((level) => [stage, level, 1]);
+
+  it('opens levels one after the other', () => {
+    expect(isLevelOpen({}, levels, 0, 0)).toBe(true);
+    expect(isLevelOpen({}, levels, 0, 1)).toBe(false);
+    expect(isLevelOpen(won([0, 0, 2]), levels, 0, 1)).toBe(true);
+    expect(isLevelOpen(won([0, 0, 2]), levels, 0, 2)).toBe(false);
+  });
+
+  it('opens the next stage once five levels are won, without needing the last one', () => {
+    expect(isStageOpen(won(...firstFive(0).slice(0, 4)), levels, 1)).toBe(false);
+    const stars = won(...firstFive(0));
+    expect(isStageOpen(stars, levels, 1)).toBe(true);
+    expect(isLevelOpen(stars, levels, 1, 0)).toBe(true);
+    expect(isLevelOpen(stars, levels, 1, 1)).toBe(false);
+  });
+
+  it('keeps a stage closed while an earlier one is', () => {
+    expect(isStageOpen(won(...firstFive(1)), levels, 2)).toBe(false);
+  });
+
+  it('counts the stars of a stage', () => {
+    expect(stageStars(won([0, 0, 3], [0, 1, 2], [1, 0, 3]), levels, 0)).toBe(5);
+  });
+
+  it('finds the level after, across stages, and nothing after the last', () => {
+    expect(levelAfter(levels, 0, 2)).toEqual({ stage: 0, level: 3 });
+    expect(levelAfter(levels, 0, 5)).toEqual({ stage: 1, level: 0 });
+    expect(levelAfter(levels, 2, 1)).toBeNull();
+  });
+
+  it('resumes at the first open level not won yet', () => {
+    expect(firstUnwon({}, levels)).toEqual({ stage: 0, level: 0 });
+    expect(firstUnwon(won([0, 0, 1], [0, 1, 1]), levels)).toEqual({ stage: 0, level: 2 });
+    // Five won: the sixth level of the stage is next, before the stage that just opened.
+    expect(firstUnwon(won(...firstFive(0)), levels)).toEqual({ stage: 0, level: 5 });
   });
 });

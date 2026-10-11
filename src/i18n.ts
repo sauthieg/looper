@@ -5,10 +5,7 @@ import type { Tuning } from './tuning';
 /** Every text the player can read, for one language. */
 export interface Texts {
   settings: string;
-  campaign: string;
   freePlay: string;
-  play: string;
-  resume: string;
   levelSeed: string;
   copyLevel: string;
   copyPosition: string;
@@ -22,23 +19,38 @@ export interface Texts {
   fields: Record<keyof Tuning, { label: string; hint?: string }>;
   stages: Record<StageId, { name: string; intro: string }>;
   grades: Record<Grade, string>;
-  stageTitle(number: number, name: string): string;
-  stageLine(number: number, name: string, stars: number, of: number): string;
+  /** Home screen. */
+  tagline: string;
+  continueAt(stage: number, level: number): string;
+  levels: string;
+  soundOn: string;
+  soundOff: string;
   totalStars(stars: number, of: number): string;
-  hudCampaign(stage: number, stages: number, name: string, level: number, levels: number): string;
-  hudSeed(seed: number): string;
-  hudSample(sample: number): string;
-  hudRating(grade: string, wins: number, games: number): string;
-  hudPicks(picks: number, target: number | undefined): string;
-  hudBelt(used: number, capacity: number): string;
-  paused: string;
+  /** Level list. */
+  stageTitle(number: number, name: string): string;
+  stageStars(stars: number, of: number): string;
+  stageLocked(wins: number): string;
+  /** Top bar. */
+  menu: string;
+  restart: string;
+  barCampaign(stage: number, level: number, levels: number): string;
+  barSeed(seed: number): string;
+  barSample(sample: number): string;
+  barRating(grade: string, wins: number, games: number): string;
+  barPicks(picks: number, target: number | undefined): string;
+  barBelt(used: number, capacity: number): string;
   fillOrder: string;
-  tapToContinue: string;
+  /** Messages over the board. */
+  start: string;
+  paused: string;
+  resume: string;
+  home: string;
+  next: string;
+  replay: string;
+  retry: string;
   won: string;
   jammed: string;
   tooManyLaps: string;
-  tapNext: string;
-  tapRetry: string;
   result(picks: number, target: number): string;
   campaignComplete: { title: string; text: string };
   cannotMakeLevel: string;
@@ -47,10 +59,7 @@ export interface Texts {
 
 const en: Texts = {
   settings: 'Settings',
-  campaign: 'Campaign',
   freePlay: 'Free play',
-  play: 'Play',
-  resume: 'Continue where I left off',
   levelSeed: 'Level seed',
   copyLevel: 'Copy level',
   copyPosition: 'Copy position',
@@ -123,27 +132,38 @@ const en: Texts = {
     veryHard: 'Very hard',
     noWin: 'No win found',
   },
-  stageTitle: (number, name) => `Stage ${number}: ${name}`,
-  stageLine: (number, name, stars, of) => `Stage ${number}: ${name} (${stars}/${of} stars)`,
+  tagline: 'Sort the blocks, mind the belt.',
+  continueAt: (stage, level) => `Play · Stage ${stage}, level ${level}`,
+  levels: 'Levels',
+  soundOn: 'Sound: on',
+  soundOff: 'Sound: off',
   totalStars: (stars, of) => `${stars} of ${of} stars`,
-  hudCampaign: (stage, stages, name, level, levels) => `Stage ${stage}/${stages} · ${name} · Level ${level}/${levels}`,
-  hudSeed: (seed) => `Seed ${seed}`,
-  hudSample: (sample) => `Sample ${sample}`,
-  hudRating: (grade, wins, games) => `${grade} (bots won ${wins}/${games})`,
-  hudPicks: (picks, target) => `Picks ${picks}${target === undefined ? '' : ` (target ${target})`}`,
-  hudBelt: (used, capacity) => `Belt ${used}/${capacity}`,
-  paused: 'Paused',
+  stageTitle: (number, name) => `Stage ${number}: ${name}`,
+  stageStars: (stars, of) => `${stars}/${of} stars`,
+  stageLocked: (wins) => `Win ${wins} levels of the stage before`,
+  menu: 'Menu',
+  restart: 'Restart',
+  barCampaign: (stage, level, levels) => `Stage ${stage} · Level ${level}/${levels}`,
+  barSeed: (seed) => `Seed ${seed}`,
+  barSample: (sample) => `Sample ${sample}`,
+  barRating: (grade, wins, games) => `${grade} (bots won ${wins}/${games})`,
+  barPicks: (picks, target) => `Picks ${picks}${target === undefined ? '' : `/${target}`}`,
+  barBelt: (used, capacity) => `Belt ${used}/${capacity}`,
   fillOrder: 'Fill order',
-  tapToContinue: 'Tap to continue',
+  start: 'Start',
+  paused: 'Paused',
+  resume: 'Resume',
+  home: 'Home',
+  next: 'Next level',
+  replay: 'Play again',
+  retry: 'Try again',
   won: 'Sorted!',
   jammed: 'Jammed',
   tooManyLaps: 'Too many laps',
-  tapNext: 'Tap for the next level',
-  tapRetry: 'Tap to retry',
   result: (picks, target) => `${picks} picks, target ${target}`,
   campaignComplete: {
     title: 'Campaign complete',
-    text: 'You have cleared every stage. Open Settings to build your own levels.',
+    text: 'You have cleared every stage. Replay levels for more stars, or build your own in free play.',
   },
   cannotMakeLevel: 'These settings cannot make a level',
   tooManyContainers: (beltSize, containers) => `A belt of ${beltSize} cells cannot hold ${containers} containers`,
@@ -152,10 +172,7 @@ const en: Texts = {
 // French puts a space before ":" "!" and ";": a no-break one, so the mark never starts a line.
 const fr: Texts = {
   settings: 'Réglages',
-  campaign: 'Campagne',
   freePlay: 'Jeu libre',
-  play: 'Jouer',
-  resume: 'Reprendre où j’en étais',
   levelSeed: 'Numéro du niveau',
   copyLevel: 'Copier le niveau',
   copyPosition: 'Copier la position',
@@ -232,27 +249,38 @@ const fr: Texts = {
     veryHard: 'Très difficile',
     noWin: 'Aucune victoire trouvée',
   },
-  stageTitle: (number, name) => `Étape ${number} : ${name}`,
-  stageLine: (number, name, stars, of) => `Étape ${number} : ${name} (${stars}/${of} étoiles)`,
+  tagline: 'Triez les blocs, surveillez le tapis.',
+  continueAt: (stage, level) => `Jouer · Étape ${stage}, niveau ${level}`,
+  levels: 'Niveaux',
+  soundOn: 'Son : activé',
+  soundOff: 'Son : coupé',
   totalStars: (stars, of) => `${stars} étoiles sur ${of}`,
-  hudCampaign: (stage, stages, name, level, levels) => `Étape ${stage}/${stages} · ${name} · Niveau ${level}/${levels}`,
-  hudSeed: (seed) => `Niveau n° ${seed}`,
-  hudSample: (sample) => `Exemple ${sample}`,
-  hudRating: (grade, wins, games) => `${grade} (robots : ${wins}/${games} victoires)`,
-  hudPicks: (picks, target) => `Coups ${picks}${target === undefined ? '' : ` (objectif ${target})`}`,
-  hudBelt: (used, capacity) => `Tapis ${used}/${capacity}`,
-  paused: 'En pause',
+  stageTitle: (number, name) => `Étape ${number} : ${name}`,
+  stageStars: (stars, of) => `${stars}/${of} étoiles`,
+  stageLocked: (wins) => `Gagnez ${wins} niveaux de l’étape précédente`,
+  menu: 'Menu',
+  restart: 'Recommencer',
+  barCampaign: (stage, level, levels) => `Étape ${stage} · Niveau ${level}/${levels}`,
+  barSeed: (seed) => `Niveau n° ${seed}`,
+  barSample: (sample) => `Exemple ${sample}`,
+  barRating: (grade, wins, games) => `${grade} (robots : ${wins}/${games} victoires)`,
+  barPicks: (picks, target) => `Coups ${picks}${target === undefined ? '' : `/${target}`}`,
+  barBelt: (used, capacity) => `Tapis ${used}/${capacity}`,
   fillOrder: 'Ordre de remplissage',
-  tapToContinue: 'Touchez pour continuer',
+  start: 'Commencer',
+  paused: 'En pause',
+  resume: 'Reprendre',
+  home: 'Accueil',
+  next: 'Niveau suivant',
+  replay: 'Rejouer',
+  retry: 'Réessayer',
   won: 'Trié !',
   jammed: 'Bloqué',
   tooManyLaps: 'Trop de tours',
-  tapNext: 'Touchez pour le niveau suivant',
-  tapRetry: 'Touchez pour réessayer',
   result: (picks, target) => `${picks} coups, objectif ${target}`,
   campaignComplete: {
     title: 'Campagne terminée',
-    text: 'Vous avez terminé toutes les étapes. Ouvrez les réglages pour créer vos propres niveaux.',
+    text: 'Vous avez terminé toutes les étapes. Rejouez des niveaux pour gagner des étoiles, ou créez les vôtres en jeu libre.',
   },
   cannotMakeLevel: 'Ces réglages ne permettent pas de créer un niveau',
   tooManyContainers: (beltSize, containers) =>

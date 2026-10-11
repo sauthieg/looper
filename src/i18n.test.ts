@@ -30,6 +30,6 @@ describe('texts', () => {
     expect(language).toBe('fr');
     expect(t.settings).toBe('Réglages');
     expect(t.stages.belt.name).toBe('Le tapis');
-    expect(t.hudPicks(3, 5)).toBe('Coups 3 (objectif 5)');
+    expect(t.barPicks(3, 5)).toBe('Coups 3/5');
   });
 });

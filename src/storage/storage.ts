@@ -1,26 +1,20 @@
 const KEY = 'looper:save';
 
-/** The player's campaign: the level to play next, and the best stars earned on each level won. */
+/** What the game remembers about the player. */
 export interface SaveData {
-  stage: number;
-  level: number;
-  /** Best stars per level, keyed by stage and seed so a rebuilt level list starts clean. */
+  /** Best stars per campaign level won, by level key. */
   stars: Record<string, number>;
+  muted: boolean;
 }
-
-const DEFAULT_SAVE: SaveData = { stage: 0, level: 0, stars: {} };
 
 // localStorage can throw (private mode, blocked site data); the game must run without it.
 export function loadSave(): SaveData {
   try {
-    const raw = localStorage.getItem(KEY);
-    const saved = raw ? (JSON.parse(raw) as Partial<SaveData>) : {};
-    const whole = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
-    if (!whole(saved.stage) || !whole(saved.level)) return { ...DEFAULT_SAVE, stars: {} };
-    const stars = typeof saved.stars === 'object' && saved.stars !== null ? saved.stars : {};
-    return { stage: saved.stage, level: saved.level, stars: { ...stars } };
+    const saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<SaveData>;
+    const stars = typeof saved.stars === 'object' && saved.stars !== null ? { ...saved.stars } : {};
+    return { stars, muted: saved.muted === true };
   } catch {
-    return { ...DEFAULT_SAVE, stars: {} };
+    return { stars: {}, muted: false };
   }
 }
 

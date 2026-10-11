@@ -163,3 +163,63 @@ export function selectSeeds(stage: Stage): { seed: number; rating: Rating }[] {
     return winnable[Math.max(at, i)] ?? winnable[i];
   }).filter((entry): entry is { seed: number; rating: Rating } => entry !== undefined);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Progress
+// ---------------------------------------------------------------------------------------------
+
+/** Best stars earned per level, by `levelKey`. A level not in here has not been won. */
+export type Stars = Record<string, number>;
+
+/** Levels of a stage that must be won before the next stage opens: a hard last level never blocks the way. */
+export const WINS_TO_OPEN_NEXT_STAGE = 5;
+
+/** Stars are kept per stage and seed, so a rebuilt level list starts its new levels clean. */
+export const levelKey = (stage: number, level: CampaignLevel): string => `${stage}:${level.seed}`;
+
+/** What the progress rules need to know: the levels of each stage, in order. */
+export type LevelList = CampaignLevel[][];
+
+export function starsOn(stars: Stars, levels: LevelList, stage: number, level: number): number {
+  const entry = levels[stage]?.[level];
+  return entry ? (stars[levelKey(stage, entry)] ?? 0) : 0;
+}
+
+export function stageStars(stars: Stars, levels: LevelList, stage: number): number {
+  return (levels[stage] ?? []).reduce((sum, _, level) => sum + starsOn(stars, levels, stage, level), 0);
+}
+
+const winsIn = (stars: Stars, levels: LevelList, stage: number): number =>
+  (levels[stage] ?? []).filter((_, level) => starsOn(stars, levels, stage, level) > 0).length;
+
+/** The first stage is always open; each later one opens once enough levels of the stage before are won. */
+export function isStageOpen(stars: Stars, levels: LevelList, stage: number): boolean {
+  if (stage <= 0) return true;
+  const needed = Math.min(WINS_TO_OPEN_NEXT_STAGE, (levels[stage - 1] ?? []).length);
+  return isStageOpen(stars, levels, stage - 1) && winsIn(stars, levels, stage - 1) >= needed;
+}
+
+/** In an open stage, the first level is open, and each later one opens once the level before is won. */
+export function isLevelOpen(stars: Stars, levels: LevelList, stage: number, level: number): boolean {
+  if (!isStageOpen(stars, levels, stage)) return false;
+  return level <= 0 || starsOn(stars, levels, stage, level - 1) > 0;
+}
+
+/** The level after this one, running on into the next stage; null at the very end. */
+export function levelAfter(levels: LevelList, stage: number, level: number): { stage: number; level: number } | null {
+  if (level + 1 < (levels[stage] ?? []).length) return { stage, level: level + 1 };
+  return stage + 1 < levels.length ? { stage: stage + 1, level: 0 } : null;
+}
+
+/** Where to resume: the first open level not won yet, or the very last level once everything is won. */
+export function firstUnwon(stars: Stars, levels: LevelList): { stage: number; level: number } {
+  let last = { stage: 0, level: 0 };
+  for (let stage = 0; stage < levels.length; stage++) {
+    for (let level = 0; level < (levels[stage] ?? []).length; level++) {
+      if (!isLevelOpen(stars, levels, stage, level)) continue;
+      last = { stage, level };
+      if (starsOn(stars, levels, stage, level) === 0) return last;
+    }
+  }
+  return last;
+}

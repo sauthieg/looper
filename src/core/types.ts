@@ -76,3 +76,12 @@ export interface GameState {
   nextId: number;
   status: Status;
 }
+
+/** Something that happened during a step, for whoever shows or sounds the game. */
+export type GameEvent =
+  /** An item left the belt for a container: a block into `place`, or a key into its lock. */
+  | { kind: 'sorted'; container: number; cargo: Cargo; place: number; fromCell: number }
+  | { kind: 'completed'; container: number }
+  | { kind: 'unlocked'; container: number }
+  /** A filled container was emptied back onto the belt by a surprise dump. */
+  | { kind: 'dumped'; container: number };

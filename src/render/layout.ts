@@ -33,9 +33,8 @@ export interface Layout {
   containerBlock(container: { cell: number; capacity: number }, index: number): Point;
 }
 
-const HUD_HEIGHT = 28;
-/** Extra room under the HUD line for the fill-order strip. */
-export const ORDER_STRIP_HEIGHT = 30;
+/** Room under the top bar for the fill-order strip. */
+export const ORDER_STRIP_HEIGHT = 34;
 const MAX_BLOCK = 64;
 /** Distance from the belt center to the nearest container block, in block sizes. */
 const CONTAINER_GAP = 0.75;
@@ -80,9 +79,10 @@ function pointOnLoop(loop: Loop, distance: number): LoopPoint {
   return corner(x + r, y + r, Math.PI);
 }
 
-export function computeLayout(viewport: Viewport, level: Level): Layout {
+/** `top` is the height taken by the bar above the board. */
+export function computeLayout(viewport: Viewport, level: Level, top: number): Layout {
   const pad = Math.min(viewport.width, viewport.height) * 0.04;
-  const areaY = HUD_HEIGHT + (level.rules.fillOrder ? ORDER_STRIP_HEIGHT : 0);
+  const areaY = top + (level.rules.fillOrder ? ORDER_STRIP_HEIGHT : 0);
   const areaH = viewport.height - areaY;
 
   // Containers stick out of the loop by a depth proportional to the block size, and the block
