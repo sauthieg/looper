@@ -52,14 +52,24 @@ The belt is a ring of cells advanced in discrete ticks (`src/core/game.ts`); the
 - Laps are counted in cells actually travelled, so time spent held back does not count. A block arriving at the end of its last lap still gets its chance to be sorted there. Keys never expire.
 - A pick of N is legal when the belt capacity minus blocks on the belt and blocks still leaving is at least N.
 
-## Settings and playtest knobs
+## Screens and navigation
 
-- The **Settings** button (top right) opens a panel with every knob: level shape, constraints, belt speed, level seed. "Apply and restart" saves them in `localStorage` and starts a level.
+- **Home**: Play (continues at the first open level not won yet), Levels, Free play, sound on or off, total stars.
+- **Levels**: every stage with its levels as tiles showing the best stars. Any open level can be replayed. Levels open one after the other; a stage opens once 5 levels of the stage before are won, so a hard last level never blocks the way. `?unlock` opens everything.
+- **In a level**: a bar above the board (menu, stage and level, picks against the target, belt load, restart). The menu pauses and offers resume, restart, levels, home.
+- **End of a level**: stars and picks against the target, then next level, play again, or levels. Losing offers try again.
+- **Free play**: any level, with the settings panel and its share links. The bar also shows the bot rating. This is the playtest lab; it has no stars.
+- A plain address opens the home screen. `?stage=2&level=3` opens that campaign level. Any level or setting in the address (`?seed=`, `?colors=`, a share link) opens free play.
+- Screens are DOM, the board is canvas. The canvas draws no text except the fill-order strip.
+
+## Free-play settings
+
+- The settings panel (Settings button in the bar, in free play) has every knob: level shape, constraints, belt speed, level seed. "Apply and restart" saves them in `localStorage` and starts a level.
 - `src/tuning.ts` holds the defaults and the list of fields the panel shows; a new setting needs an entry in both.
 - The panel has two share buttons under the seed (`shareLink` in `src/ui/config.ts`). **Copy level** gives a link with the seed and every setting as URL parameters. **Copy position** adds the picks made so far and the step reached (`replay`, `at`); opening it replays them and waits, paused, in the exact same state, which works because the core is deterministic. The link's path is what matters, so it reproduces on any port. Ask for a position link when a bug report depends on what is on screen.
 - URL parameters still override saved settings for a one-off (`?colors=6&fillOrder=1`); `?seed=<n>` selects a generated level, `?sample=<n>` a hand-written one from `src/core/levels/sample.ts`.
 - Tap a block in a container to pick it and everything above it (toward the belt). A pick that is not allowed flashes red.
-- Keys: R restart, N next level, B previous, Space pause, +/- simulation speed.
+- Keys: R restart, N next level, B previous (in the campaign too, without having to win), Space pause, +/- simulation speed, Escape menu.
 - Each color has its own mark (circle, triangle, square, ...) drawn on the block; never rely on hue alone to tell blocks apart.
 
 ## Tech stack
@@ -77,15 +87,17 @@ Hard separation between game logic and everything else:
 - `src/core/`: pure game logic. No DOM, no canvas, no timers, no `Math.random`, no readable text; deterministic given a level and a list of picks. Read it in this order:
   - `types.ts`: the model. A `Level` is containers around a belt plus `Rules`; a `GameState` is that level being played. What rides the belt is a `Cargo`: a block or a key.
   - `rules.ts`: every question about a position, as small functions: is this container complete, what does it take, which one must be filled next, how much room is left, is the game over.
-  - `game.ts`: the three things that change a game: `createGame`, `pick`, `tick`. `tick` lists its steps in order.
+  - `game.ts`: the three things that change a game: `createGame`, `pick`, `tick`. `tick` lists its steps in order and returns the `GameEvent`s of the step (sorted, completed, unlocked, dumped), which is how drawing and sound know what happened without the core knowing about them.
   - `generator.ts`: builds a level from a seed, one named step at a time.
   - `bot.ts`, `campaign.ts`: automatic players and the campaign, built on the above.
 - `src/render/`: Canvas 2D drawing and animation. Reads core state, never mutates it. `shapes.ts` holds colors and the small drawings; `draw.ts` composes a frame from one function per thing on screen; `layout.ts` places everything from the viewport.
-- `src/input/`: Pointer Events (mouse + touch through one code path), translated into core actions.
-- `src/audio/`: Web Audio sound effects (place, sort, container full, win, game over).
-- `src/storage/`: `localStorage` persistence (settings, campaign progress and stars).
-- `src/ui/`: plain DOM over the canvas (settings panel).
+- `src/input/`: Pointer Events (mouse + touch through one code path).
+- `src/audio/`: Web Audio sound effects, synthesized: nothing to download.
+- `src/storage/`: `localStorage` persistence (free-play settings, stars, sound on or off).
+- `src/app/`: `runner.ts` is one level being played (the game, what the screen needs to show it moving, the picks made); `share.ts` makes and reads share links.
+- `src/ui/`: plain DOM over the canvas. `screens.ts` is the bar above the board and the screens over it (home, level list, messages); `config.ts` is the free-play settings panel.
 - `src/i18n.ts`: the texts, in each language.
+- `src/main.ts`: wiring. What is being played (a campaign level or free play), the screens, input, and the frame.
 
 Only `src/core/` should survive a move to another rendering framework untouched.
 
@@ -111,10 +123,9 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 - `src/core/campaign.ts` lists the stages as data: name, one-sentence introduction, generator settings, rules. Ten stages: the belt, reserved containers, lap limit, tighter belt, hidden blocks, a mix with one empty container, lock and key, sequences, fill order, everything.
 - Each stage has up to 7 levels. `selectSeeds` takes 80 candidate seeds, keeps those that actually show the stage's mechanism (`fitsStage`: enough reserved containers, since the generator leaves reserving to chance), rates them with the automatic players, keeps the winnable ones, drops the hardest fifth, and spreads the levels from easiest to hardest.
 - That takes over a minute, so the result is stored in `src/core/campaign.levels.ts`, a **generated file**: run `npm run campaign` to rebuild it after changing a stage, the generator, the rules or the automatic players. A test checks that the stored levels are still winnable and in rising order, and fails when the file is stale.
-- A plain address plays the campaign from the saved progress; `?stage=2&level=3` jumps to a level. Any level or setting in the address (`?seed=`, `?colors=`, ...), or applying the settings panel, means free play. The panel's Campaign section resumes the campaign or restarts it from any stage.
 - The first level of a stage opens on a card with the stage's introduction. Winning moves to the next level; progress is saved in `localStorage`.
-- **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the planner wins it over 40 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the win screen, and totalled in the settings panel. Free play has no stars.
-- Not done: varied sizes, belt limit and surprise dump are in no stage yet; stars do not gate anything.
+- **Scoring is stars by picks**, no points for speed (the lap limit is the only time pressure). Each campaign level has a target, the fewest picks in which the planner wins it over 40 games (`fewestPicks`), stored next to its seed in the generated file. `starsFor`: one star for winning, two within one and a half times the target, three for matching or beating it. The best stars per level are saved (keyed by stage and seed, so rebuilding the level list starts those levels clean), shown on the end screen and in the level list, and totalled on the home screen. Free play has no stars.
+- Not done: varied sizes, belt limit and surprise dump are in no stage yet; the hardest levels of stages 6 and 10 are very hard.
 
 ## Languages
 
