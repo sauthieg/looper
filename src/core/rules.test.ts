@@ -14,6 +14,7 @@ const game = (containers: ContainerSpec[], rules: Partial<Rules> = {}, order: nu
     rules: { ...noRules, ...rules },
     order,
     containers: containers.map((c, cell) => ({ ...c, cell })),
+    bridge: null,
   });
 
 const three = (blocks: Color[], over: Partial<ContainerSpec> = {}): ContainerSpec => box(0, blocks, { capacity: 3, ...over });

@@ -15,7 +15,7 @@ export interface Texts {
   defaults: string;
   close: string;
   keys: string;
-  groups: Record<'level' | 'constraints' | 'pace', string>;
+  groups: Record<'level' | 'machine' | 'constraints' | 'pace', string>;
   fields: Record<keyof Tuning, { label: string; hint?: string }>;
   stages: Record<StageId, { name: string; intro: string }>;
   grades: Record<Grade, string>;
@@ -25,6 +25,8 @@ export interface Texts {
   levels: string;
   soundOn: string;
   soundOff: string;
+  musicOn: string;
+  musicOff: string;
   totalStars(stars: number, of: number): string;
   /** Level list. */
   stageTitle(number: number, name: string): string;
@@ -68,8 +70,8 @@ const en: Texts = {
   apply: 'Apply and restart',
   defaults: 'Defaults',
   close: 'Close',
-  keys: 'Keys: R restart, N next level, B previous, Space pause, +/- speed',
-  groups: { level: 'Level', constraints: 'Constraints', pace: 'Pace' },
+  keys: 'Keys: R restart, N next level, B previous, F reverse the belt, C close or open the bridge, Space pause, +/- speed',
+  groups: { level: 'Level', machine: 'Machine', constraints: 'Constraints', pace: 'Pace' },
   fields: {
     colors: { label: 'Colors' },
     capacity: { label: 'Blocks per color' },
@@ -82,6 +84,8 @@ const en: Texts = {
       hint: 'containers expecting colors in a set order; 2 or more to mix colors',
     },
     keyLocks: { label: 'Key locks', hint: 'extra containers hiding blocks, each opened by its own buried key' },
+    reversible: { label: 'Reverse lever', hint: 'tap inside the loop to run the belt the other way' },
+    bridge: { label: 'Bridge', hint: 'tap it to cut the belt into two loops, tap again to join them' },
     maxLaps: { label: 'Max laps', hint: '0 = no limit' },
     beltLimit: { label: 'Max blocks on belt', hint: '0 = as many as cells' },
     hiddenBlocks: { label: 'Hidden blocks', hint: 'a color shows when the block above is removed' },
@@ -104,6 +108,11 @@ const en: Texts = {
       name: 'Lap limit',
       intro: 'A block may only ride the belt for a few laps. Give it a home before you release it.',
     },
+    reverse: {
+      name: 'Reverse',
+      intro:
+        'The belt can run both ways: tap inside the loop to reverse it, as often as you like. A block goes into the first container that takes it, so the way round matters.',
+    },
     tighter: {
       name: 'Tighter belt',
       intro: 'More colors, fewer laps, and the belt now carries 7 blocks at most. Plan two picks ahead.',
@@ -116,10 +125,18 @@ const en: Texts = {
       name: 'Odd sizes',
       intro: 'Containers no longer have the same size. Each color fills exactly one of them: count before you pour.',
     },
-    noRoom: { name: 'No room to spare', intro: 'Everything so far, with a single empty container.' },
+    noRoom: {
+      name: 'No room to spare',
+      intro: 'Everything so far, with a single empty container. The lever is back: tap inside the loop.',
+    },
     keys: {
       name: 'Lock and key',
       intro: 'A locked container opens when its key reaches it. Empty the container hiding the key.',
+    },
+    bridge: {
+      name: 'The bridge',
+      intro:
+        'Tap the bridge to cut the belt into two loops, and tap it again to join them. While it is closed, blocks stay in their own loop.',
     },
     surprise: {
       name: 'Surprise',
@@ -127,13 +144,17 @@ const en: Texts = {
     },
     sequences: {
       name: 'Sequences',
-      intro: 'Some containers expect colors in a set order, from the far end to the belt.',
+      intro:
+        'Some containers expect colors in a set order, from the far end to the belt. The bridge is back, to keep the right colors together.',
     },
     order: {
       name: 'Fill order',
       intro: 'Reserved containers must be filled in the order shown. Only the starred one can be completed.',
     },
-    everything: { name: 'Everything', intro: 'Locks, sequences and the fill order, all at once.' },
+    everything: {
+      name: 'Everything',
+      intro: 'Locks, sequences, the fill order, the lever and the bridge, all at once.',
+    },
   },
   grades: {
     veryEasy: 'Very easy',
@@ -143,11 +164,13 @@ const en: Texts = {
     veryHard: 'Very hard',
     noWin: 'No win found',
   },
-  tagline: 'Sort the blocks, mind the belt.',
+  tagline: 'Sort the blocks. Play the loop.',
   continueAt: (stage, level) => `Play · Stage ${stage}, level ${level}`,
   levels: 'Levels',
   soundOn: 'Sound: on',
   soundOff: 'Sound: off',
+  musicOn: 'Music: on',
+  musicOff: 'Music: off',
   totalStars: (stars, of) => `${stars} of ${of} stars`,
   stageTitle: (number, name) => `Stage ${number}: ${name}`,
   stageStars: (stars, of) => `${stars}/${of} stars`,
@@ -192,8 +215,8 @@ const fr: Texts = {
   apply: 'Appliquer et relancer',
   defaults: 'Par défaut',
   close: 'Fermer',
-  keys: 'Touches : R relancer, N niveau suivant, B précédent, Espace pause, +/- vitesse',
-  groups: { level: 'Niveau', constraints: 'Contraintes', pace: 'Rythme' },
+  keys: 'Touches : R relancer, N niveau suivant, B précédent, F inverser le tapis, C fermer ou ouvrir le pont, Espace pause, +/- vitesse',
+  groups: { level: 'Niveau', machine: 'Machine', constraints: 'Contraintes', pace: 'Rythme' },
   fields: {
     colors: { label: 'Couleurs' },
     capacity: { label: 'Blocs par couleur' },
@@ -209,6 +232,8 @@ const fr: Texts = {
       label: 'Cadenas à clé',
       hint: 'conteneurs supplémentaires cachant des blocs, chacun ouvert par sa propre clé enfouie',
     },
+    reversible: { label: 'Levier d’inversion', hint: 'touchez l’intérieur de la boucle pour faire tourner le tapis dans l’autre sens' },
+    bridge: { label: 'Pont', hint: 'touchez-le pour couper le tapis en deux boucles, touchez-le encore pour les réunir' },
     maxLaps: { label: 'Tours maximum', hint: '0 = sans limite' },
     beltLimit: { label: 'Blocs maximum sur le tapis', hint: '0 = autant que de cases' },
     hiddenBlocks: { label: 'Blocs cachés', hint: 'une couleur apparaît quand le bloc du dessus est retiré' },
@@ -231,6 +256,11 @@ const fr: Texts = {
       name: 'Limite de tours',
       intro: 'Un bloc ne peut faire que quelques tours de tapis. Trouvez-lui une place avant de le lâcher.',
     },
+    reverse: {
+      name: 'Marche arrière',
+      intro:
+        'Le tapis peut tourner dans les deux sens : touchez l’intérieur de la boucle pour l’inverser, aussi souvent que vous voulez. Un bloc entre dans le premier conteneur qui l’accepte : le sens du trajet compte.',
+    },
     tighter: {
       name: 'Tapis plus serré',
       intro: 'Plus de couleurs, moins de tours, et le tapis ne porte plus que 7 blocs. Prévoyez deux coups à l’avance.',
@@ -243,10 +273,18 @@ const fr: Texts = {
       name: 'Tailles inégales',
       intro: 'Les conteneurs n’ont plus tous la même taille. Chaque couleur en remplit exactement un : comptez avant de verser.',
     },
-    noRoom: { name: 'Plus de place', intro: 'Tout ce qui précède, avec un seul conteneur vide.' },
+    noRoom: {
+      name: 'Plus de place',
+      intro: 'Tout ce qui précède, avec un seul conteneur vide. Le levier est de retour : touchez l’intérieur de la boucle.',
+    },
     keys: {
       name: 'Clé et cadenas',
       intro: 'Un conteneur verrouillé s’ouvre quand sa clé l’atteint. Videz le conteneur qui cache la clé.',
+    },
+    bridge: {
+      name: 'Le pont',
+      intro:
+        'Touchez le pont pour couper le tapis en deux boucles, et touchez-le encore pour les réunir. Tant qu’il est fermé, les blocs restent dans leur boucle.',
     },
     surprise: {
       name: 'Surprise',
@@ -254,14 +292,18 @@ const fr: Texts = {
     },
     sequences: {
       name: 'Séquences',
-      intro: 'Certains conteneurs attendent les couleurs dans un ordre précis, du fond vers le tapis.',
+      intro:
+        'Certains conteneurs attendent les couleurs dans un ordre précis, du fond vers le tapis. Le pont est de retour, pour garder ensemble les bonnes couleurs.',
     },
     order: {
       name: 'Ordre de remplissage',
       intro:
         'Les conteneurs réservés doivent être remplis dans l’ordre indiqué. Seul celui marqué d’une étoile peut être terminé.',
     },
-    everything: { name: 'Tout à la fois', intro: 'Cadenas, séquences et ordre de remplissage, tous ensemble.' },
+    everything: {
+      name: 'Tout à la fois',
+      intro: 'Cadenas, séquences, ordre de remplissage, levier et pont, tous ensemble.',
+    },
   },
   grades: {
     veryEasy: 'Très facile',
@@ -271,11 +313,13 @@ const fr: Texts = {
     veryHard: 'Très difficile',
     noWin: 'Aucune victoire trouvée',
   },
-  tagline: 'Triez les blocs, surveillez le tapis.',
+  tagline: 'Triez les blocs. Jouez la boucle.',
   continueAt: (stage, level) => `Jouer · Étape ${stage}, niveau ${level}`,
   levels: 'Niveaux',
   soundOn: 'Son : activé',
   soundOff: 'Son : coupé',
+  musicOn: 'Musique : activée',
+  musicOff: 'Musique : coupée',
   totalStars: (stars, of) => `${stars} étoiles sur ${of}`,
   stageTitle: (number, name) => `Étape ${number} : ${name}`,
   stageStars: (stars, of) => `${stars}/${of} étoiles`,

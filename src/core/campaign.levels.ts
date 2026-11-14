@@ -33,7 +33,17 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 15, target: 13 },
     { seed: 62, target: 15 },
   ],
-  // 4. tighter: difficulty 0.09, 0.13, 0.16, 0.22, 0.25, 0.30, 0.38
+  // 4. reverse: difficulty 0.12, 0.14, 0.15, 0.17, 0.20, 0.22, 0.23
+  [
+    { seed: 48, target: 12 },
+    { seed: 68, target: 11 },
+    { seed: 71, target: 15 },
+    { seed: 44, target: 13 },
+    { seed: 28, target: 14 },
+    { seed: 10, target: 11 },
+    { seed: 67, target: 14 },
+  ],
+  // 5. tighter: difficulty 0.09, 0.13, 0.16, 0.22, 0.25, 0.30, 0.38
   [
     { seed: 50, target: 17 },
     { seed: 21, target: 13 },
@@ -43,7 +53,7 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 73, target: 15 },
     { seed: 11, target: 16 },
   ],
-  // 5. hidden: difficulty 0.09, 0.13, 0.18, 0.22, 0.27, 0.32, 0.39
+  // 6. hidden: difficulty 0.09, 0.13, 0.18, 0.22, 0.27, 0.32, 0.39
   [
     { seed: 50, target: 17 },
     { seed: 61, target: 16 },
@@ -53,7 +63,7 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 31, target: 15 },
     { seed: 13, target: 19 },
   ],
-  // 6. sizes: difficulty 0.26, 0.35, 0.41, 0.43, 0.47, 0.50, 0.55
+  // 7. sizes: difficulty 0.26, 0.35, 0.41, 0.43, 0.47, 0.50, 0.55
   [
     { seed: 29, target: 15 },
     { seed: 40, target: 20 },
@@ -63,17 +73,17 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 71, target: 21 },
     { seed: 76, target: 17 },
   ],
-  // 7. noRoom: difficulty 0.42, 0.55, 0.60, 0.60, 0.60, 0.67, 0.70
+  // 8. noRoom: difficulty 0.50, 0.57, 0.57, 0.60, 0.60, 0.66, 0.70
   [
-    { seed: 3, target: 16 },
-    { seed: 4, target: 16 },
-    { seed: 26, target: 14 },
-    { seed: 50, target: 16 },
-    { seed: 23, target: 20 },
-    { seed: 71, target: 15 },
-    { seed: 73, target: 16 },
+    { seed: 3, target: 18 },
+    { seed: 71, target: 16 },
+    { seed: 70, target: 21 },
+    { seed: 77, target: 19 },
+    { seed: 40, target: 22 },
+    { seed: 79, target: 18 },
+    { seed: 22, target: 20 },
   ],
-  // 8. keys: difficulty 0.23, 0.28, 0.29, 0.30, 0.33, 0.40, 0.45
+  // 9. keys: difficulty 0.23, 0.28, 0.29, 0.30, 0.33, 0.40, 0.45
   [
     { seed: 66, target: 15 },
     { seed: 40, target: 18 },
@@ -83,7 +93,17 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 33, target: 21 },
     { seed: 26, target: 18 },
   ],
-  // 9. surprise: difficulty 0.12, 0.14, 0.17, 0.22, 0.25, 0.28, 0.37
+  // 10. bridge: difficulty 0.10, 0.12, 0.15, 0.17, 0.22, 0.23, 0.29
+  [
+    { seed: 38, target: 14 },
+    { seed: 63, target: 16 },
+    { seed: 16, target: 17 },
+    { seed: 8, target: 15 },
+    { seed: 56, target: 18 },
+    { seed: 6, target: 17 },
+    { seed: 65, target: 18 },
+  ],
+  // 11. surprise: difficulty 0.12, 0.14, 0.17, 0.22, 0.25, 0.28, 0.37
   [
     { seed: 61, target: 16 },
     { seed: 59, target: 14 },
@@ -93,17 +113,17 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 15, target: 15 },
     { seed: 33, target: 18 },
   ],
-  // 10. sequences: difficulty 0.15, 0.28, 0.40, 0.45, 0.50, 0.55, 0.62
+  // 12. sequences: difficulty 0.15, 0.32, 0.38, 0.44, 0.53, 0.57, 0.65
   [
-    { seed: 55, target: 19 },
-    { seed: 68, target: 16 },
-    { seed: 25, target: 19 },
-    { seed: 57, target: 18 },
-    { seed: 51, target: 20 },
-    { seed: 66, target: 17 },
-    { seed: 7, target: 18 },
+    { seed: 55, target: 20 },
+    { seed: 62, target: 15 },
+    { seed: 78, target: 24 },
+    { seed: 27, target: 23 },
+    { seed: 5, target: 23 },
+    { seed: 43, target: 19 },
+    { seed: 65, target: 19 },
   ],
-  // 11. order: difficulty 0.20, 0.49, 0.56, 0.58, 0.60, 0.60, 0.67
+  // 13. order: difficulty 0.20, 0.49, 0.56, 0.58, 0.60, 0.60, 0.67
   [
     { seed: 22, target: 15 },
     { seed: 37, target: 19 },
@@ -113,14 +133,14 @@ export const stageLevels: CampaignLevel[][] = [
     { seed: 27, target: 19 },
     { seed: 61, target: 18 },
   ],
-  // 12. everything: difficulty 0.32, 0.57, 0.60, 0.60, 0.65, 0.70, 0.70
+  // 14. everything: difficulty 0.30, 0.55, 0.60, 0.63, 0.70, 0.70, 0.70
   [
-    { seed: 40, target: 31 },
-    { seed: 75, target: 46 },
-    { seed: 5, target: 40 },
-    { seed: 47, target: 35 },
-    { seed: 73, target: 36 },
-    { seed: 76, target: 34 },
-    { seed: 44, target: 60 },
+    { seed: 53, target: 31 },
+    { seed: 35, target: 29 },
+    { seed: 69, target: 42 },
+    { seed: 59, target: 24 },
+    { seed: 29, target: 18 },
+    { seed: 48, target: 33 },
+    { seed: 79, target: 54 },
   ],
 ];

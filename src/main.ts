@@ -1,7 +1,7 @@
 import { createRunner, type Runner } from './app/runner';
 import { readPosition } from './app/share';
 import { createSound } from './audio/sound';
-import { rate, type Rating } from './core/bot';
+import { createDemonstrator, rate, type Demonstrator, type Rating } from './core/bot';
 import {
   firstUnwon,
   isLevelOpen,
@@ -20,13 +20,23 @@ import { stageLevels } from './core/campaign.levels';
 import { canPick } from './core/game';
 import { generateLevel, TooManyContainers, type GeneratorParams } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
-import { beltCapacity, freeCells, isLost } from './core/rules';
+import { beltCapacity, freeCells, isComplete, isLost, travelLimit } from './core/rules';
 import type { GameEvent, Level, Rules } from './core/types';
 import { t } from './i18n';
 import { attachPointer } from './input/pointer';
 import { createSurface } from './render/canvas';
-import { draw, type Effect } from './render/draw';
-import { computeLayout, hitContainerBlock, type BlockHit, type Layout, type Point } from './render/layout';
+import { draw } from './render/draw';
+import { createFx } from './render/fx';
+import {
+  computeLayout,
+  hitContainerBlock,
+  hitControl,
+  type BlockHit,
+  type Control,
+  type Layout,
+  type Point,
+} from './render/layout';
+import { colorOf, PALETTE, SIGNAL, tintOf, WARNING } from './render/shapes';
 import { loadSave, loadSettings, saveSettings, writeSave } from './storage/storage';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from './tuning';
 import { createConfigPanel } from './ui/config';
@@ -38,13 +48,15 @@ import { createScreens, type Action, type StageRow } from './ui/screens';
 
 /** Height of the bar above the board, in CSS pixels; the stylesheet uses the same value. */
 const BAR_HEIGHT = 44;
-/** How long a refused pick stays flashed, and how long a flourish lasts. */
+/** How long a refused pick stays flashed. */
 const REFUSAL_FLASH_MS = 450;
-const EFFECT_MS = 600;
-/** Pause between the end of a level and its end screen, so the last block is seen landing. */
-const END_SCREEN_DELAY_MS = 500;
+/** Pause between the end of a level and its end screen: time for the last block to land, and for the fireworks. */
+const WIN_SCREEN_DELAY_MS = 1700;
+const LOSS_SCREEN_DELAY_MS = 900;
 /** How many seeds in a row may be stepped over when looking for a winnable free-play level. */
 const SKIP_LIMIT = 25;
+/** The light of the room, one per key the music plays in. */
+const ACCENTS = ['#7c6cff', '#22d3ee', '#ff7ac3', '#35d07f', '#ffb347', '#ff6b6b', '#3d8bff', '#b98cff'];
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) throw new Error('Missing #game canvas');
@@ -58,12 +70,15 @@ const intParam = (name: string): number | null => {
 };
 
 const save = loadSave();
-const sound = createSound(save.muted);
+const sound = createSound(save.muted, save.music);
 /** `?unlock` opens every level, for testing. */
 const everythingOpen = params.has('unlock');
 
-/** The campaign level being played, or free play: any level, with settings chosen in the panel. */
-type Mode = { kind: 'campaign'; stage: number; level: number } | { kind: 'free' };
+/**
+ * The campaign level being played; free play, any level with settings chosen in the panel; or
+ * the demonstration behind the home screen, where the machine plays by itself.
+ */
+type Mode = { kind: 'campaign'; stage: number; level: number } | { kind: 'free' } | { kind: 'demo' };
 let mode: Mode = { kind: 'free' };
 
 // Free-play settings: defaults, then what the panel last saved, then URL parameters such as `?colors=6`.
@@ -78,6 +93,7 @@ const rulesOf = (settings: Tuning): Rules => ({
   beltLimit: settings.beltLimit,
   fillOrder: settings.fillOrder,
   surpriseEvery: settings.surpriseEvery,
+  reversible: settings.reversible,
 });
 /** The level shape the settings ask for: the hidden share only counts when hidden blocks are switched on. */
 const shapeOf = (settings: Tuning): GeneratorParams => ({
@@ -107,15 +123,26 @@ let runner: Runner = createRunner(generate(1, defaultTuning));
 let speed = 1;
 let paused = false;
 let hoverPoint: Point | null = null;
-/** Last pick that was not allowed, flashed for a moment so the tap is not silently ignored. */
+/** Last pick or control that was not allowed, flashed for a moment so the tap is not silently ignored. */
 let refused: { hit: BlockHit; until: number } | null = null;
-let effects: (Effect & { start: number })[] = [];
-/** When the end screen of the game just finished is due; null while playing. */
+let refusedControl: { control: Control; until: number } | null = null;
+const fx = createFx();
+/** How far the belt has run, in cells, counting backwards while reversed: it moves the treads. */
+let travel = 0;
+/** When the music last hit a beat, and when each reading head last played a block. */
+let beatAt = -Infinity;
+const headsAt = [-Infinity, -Infinity];
+/** The key the music plays in, and with it the color of the room: one per stage. */
+let mood = 0;
+/** Whether the end of the game has had its flourish, and when its end screen is due. */
+let outcomeMarked = false;
 let endScreenAt: number | null = null;
 let endScreenShown = false;
 
-function begin(level: Level): void {
+function begin(level: Level, levelMood: number): void {
   runner = createRunner(level);
+  mood = levelMood;
+  sound.setMood(mood);
   resetShell();
 }
 
@@ -126,9 +153,11 @@ function restart(): void {
 }
 
 function resetShell(): void {
-  effects = [];
+  fx.clear();
   refused = null;
+  refusedControl = null;
   paused = false;
+  outcomeMarked = false;
   endScreenAt = null;
   endScreenShown = false;
 }
@@ -157,7 +186,7 @@ function playCampaign(stage: number, level: number): void {
   sample = null;
   rating = null;
   setAddress(null);
-  begin(generate(seed, tuning));
+  begin(generate(seed, tuning), stage);
 
   // The first level of a stage opens on what the stage introduces.
   const text = t.stages[entered.id];
@@ -174,6 +203,7 @@ function playCampaign(stage: number, level: number): void {
 }
 
 function showHome(): void {
+  if (mode.kind !== 'demo') playDemo();
   const resumeAt = firstUnwon(save.stars, stageLevels);
   const total = stages.reduce((sum, _, stage) => sum + stageStars(save.stars, stageLevels, stage), 0);
   screens.show({
@@ -223,7 +253,7 @@ function playFree(): void {
     level = freeLevel();
   }
   rating = rate(level);
-  begin(level);
+  begin(level, Math.abs(seed));
   screens.hide();
 }
 
@@ -254,6 +284,53 @@ function changeCampaignLevel(stage: number, level: number, delta: number): void 
 }
 
 // ---------------------------------------------------------------------------------------------
+// The demonstration behind the home screen
+// ---------------------------------------------------------------------------------------------
+
+/** A level with the lever and the bridge, so the machine shows everything it can do. */
+const DEMO_TUNING: Tuning = {
+  ...defaultTuning,
+  beltSize: 12,
+  coloredRatio: 0.4,
+  maxLaps: 6,
+  reversible: true,
+  bridge: true,
+};
+/** It plays a little slower than a level does, and rests a moment between two levels. */
+const DEMO_PACE = 0.85;
+const DEMO_REST_MS = 2600;
+let demoSeed = 1 + Math.floor(Math.random() * 400);
+/** The automatic player, how many steps the containers have been still, and what they looked like. */
+let demo: { player: Demonstrator; still: number; containers: string } | null = null;
+let demoOverAt: number | null = null;
+
+function playDemo(): void {
+  mode = { kind: 'demo' };
+  demoSeed++;
+  begin(generate(demoSeed, DEMO_TUNING), demoSeed);
+  demo = { player: createDemonstrator(demoSeed), still: 0, containers: '' };
+  demoOverAt = null;
+}
+
+/** After each step of a demonstration: once the belt has settled, the automatic player takes its turn. */
+function demonstrate(): void {
+  const { state } = runner;
+  if (!demo || state.status !== 'playing') return;
+  const containers = state.containers.map((c) => `${c.blocks.length}.${c.leaving.length}`).join();
+  demo.still = containers === demo.containers ? demo.still + 1 : 0;
+  demo.containers = containers;
+  const entering = state.containers.some((c) => c.leaving.length > 0);
+  const riding = state.belt.some((item) => item !== null);
+  if (entering || demo.still <= (riding ? state.belt.length : 3)) return;
+
+  const { direction, split } = state;
+  demo.player.play(state);
+  demo.still = 0;
+  if (state.direction !== direction) flourishLever();
+  if (state.split !== split) flourishBridge();
+}
+
+// ---------------------------------------------------------------------------------------------
 // Screens
 // ---------------------------------------------------------------------------------------------
 
@@ -267,6 +344,12 @@ const screens = createScreens({
     writeSave(save);
   },
   isSoundOn: () => !sound.muted,
+  onMusicToggle: () => {
+    sound.setMusic(!sound.music);
+    save.music = sound.music;
+    writeSave(save);
+  },
+  isMusicOn: () => sound.music,
   onPress: () => sound.play('tap'),
 });
 
@@ -321,7 +404,6 @@ function resume(): void {
 function showEnd(): void {
   const { state } = runner;
   if (isLost(state.status)) {
-    sound.play('lose');
     return screens.show({
       kind: 'message',
       title: state.status === 'outOfLaps' ? t.tooManyLaps : t.jammed,
@@ -329,8 +411,7 @@ function showEnd(): void {
     });
   }
 
-  sound.play('win');
-  if (mode.kind === 'free') {
+  if (mode.kind !== 'campaign') {
     return screens.show({
       kind: 'message',
       title: t.won,
@@ -371,19 +452,48 @@ function showEnd(): void {
 
 const busy = (): boolean => screens.isOpen() || panel.isOpen();
 const layoutNow = (): Layout => computeLayout(viewport, runner.level, BAR_HEIGHT);
+/** Whether the player is the one playing, and may play now. */
+const playable = (): boolean => !busy() && mode.kind !== 'demo' && runner.state.status === 'playing';
+
+/** The control of this level under a point: the lever only where there is one, the bridge likewise. */
+function controlAt(layout: Layout, point: Point): Control | null {
+  const control = hitControl(layout, point);
+  if (control === 'lever') return runner.state.rules.reversible ? control : null;
+  return control;
+}
+
+function useControl(control: Control): void {
+  const done = control === 'lever' ? runner.reverse() : runner.switchBridge();
+  if (!done) {
+    sound.play('refuse');
+    refusedControl = { control, until: performance.now() + REFUSAL_FLASH_MS };
+  } else if (control === 'lever') {
+    sound.play('reverse');
+    flourishLever();
+  } else {
+    sound.play(runner.state.split ? 'bridgeClose' : 'bridgeOpen');
+    flourishBridge();
+  }
+}
 
 attachPointer(canvas, {
   onTap(point) {
-    if (busy() || runner.state.status !== 'playing') return;
-    const hit = hitContainerBlock(layoutNow(), runner.state.containers, point);
+    if (!playable()) return;
+    const layout = layoutNow();
+    const hit = hitContainerBlock(layout, runner.state.containers, point);
     const container = hit && runner.state.containers[hit.container];
-    if (!hit || !container) return;
-    if (runner.play(hit.container, container.blocks.length - hit.index)) {
-      sound.play('pick');
-    } else {
-      sound.play('refuse');
-      refused = { hit, until: performance.now() + REFUSAL_FLASH_MS };
+    if (hit && container) {
+      const top = container.blocks.at(-1) ?? 0;
+      if (runner.play(hit.container, container.blocks.length - hit.index)) {
+        sound.block('pick', top);
+      } else {
+        sound.play('refuse');
+        refused = { hit, until: performance.now() + REFUSAL_FLASH_MS };
+      }
+      return;
     }
+    const control = controlAt(layout, point);
+    if (control) useControl(control);
   },
   onHover(point) {
     hoverPoint = point;
@@ -393,7 +503,7 @@ attachPointer(canvas, {
 window.addEventListener('keydown', (event) => {
   if (panel.isOpen() || event.target instanceof HTMLInputElement) return;
   if (event.key === 'Escape' && !screens.isOpen()) return showMenu();
-  if (screens.isOpen()) return;
+  if (screens.isOpen() || mode.kind === 'demo') return;
   const step = (delta: number): void =>
     mode.kind === 'campaign' ? changeCampaignLevel(mode.stage, mode.level, delta) : changeFreeLevel(delta);
   switch (event.key) {
@@ -403,6 +513,12 @@ window.addEventListener('keydown', (event) => {
       return step(1);
     case 'b':
       return step(-1);
+    case 'f':
+      if (playable() && runner.state.rules.reversible) useControl('lever');
+      return;
+    case 'c':
+      if (playable() && runner.state.bridge) useControl('bridge');
+      return;
     case ' ':
       paused = !paused;
       return;
@@ -417,47 +533,231 @@ window.addEventListener('keydown', (event) => {
 });
 
 // ---------------------------------------------------------------------------------------------
-// Frame
+// Flourishes: what the screen and the speakers do about what the game just did
 // ---------------------------------------------------------------------------------------------
 
-/** Sounds and flourishes for what the game just did. */
-function react(events: GameEvent[], now: number): void {
+/** The demonstration is watched, not heard. */
+const audible = (): boolean => mode.kind !== 'demo';
+
+function flourishLever(): void {
+  const { loop, blockSize } = layoutNow();
+  fx.whirl();
+  fx.ring(loop.x + loop.w / 2, loop.y + loop.h / 2, SIGNAL, blockSize, Math.max(loop.w, loop.h) * 0.62, 0.55, 4);
+  fx.jolt(3);
+}
+
+function flourishBridge(): void {
+  const { bridge, blockSize } = layoutNow();
+  if (!bridge) return;
+  for (const junction of bridge.junctions) fx.sparks(junction.x, junction.y, SIGNAL, 14, 220);
+  fx.ring(bridge.center.x, bridge.center.y, SIGNAL, blockSize * 0.5, blockSize * 3, 0.45, 3);
+  fx.jolt(5);
+}
+
+/** Sounds and flourishes for what one step of the game did. `stepSeconds` is how long a step lasts now. */
+function react(events: GameEvent[], stepSeconds: number): void {
+  if (events.length === 0) return;
+  const layout = layoutNow();
+  const { slotSize } = layout;
   for (const event of events) {
-    if (event.kind === 'sorted' && event.cargo.kind === 'block') sound.play('sort', 1 + event.place * 0.07);
-    if (event.kind === 'dumped') sound.play('dump');
-    if (event.kind === 'completed' || event.kind === 'unlocked') {
-      sound.play(event.kind === 'completed' ? 'complete' : 'unlock');
-      effects.push({ kind: event.kind, container: event.container, age: 0, start: now });
+    const container = runner.state.containers[event.container];
+    if (!container) continue;
+    const near = layout.containerBlock(container, container.capacity - 1);
+    const far = layout.containerBlock(container, 0);
+    const middle: Point = { x: (near.x + far.x) / 2, y: (near.y + far.y) / 2 };
+
+    if (event.kind === 'sorted') {
+      const tint = tintOf(event.cargo);
+      const from = layout.beltPoint(event.fromCell);
+      fx.sparks(from.x, from.y, tint, 5, 90);
+      if (event.cargo.kind === 'block') {
+        // The block lands one step after leaving the belt.
+        const to = layout.containerBlock(container, event.place);
+        fx.later(stepSeconds * 0.9, () => {
+          fx.sparks(to.x, to.y, tint, 9, 130);
+          fx.ring(to.x, to.y, tint, slotSize * 0.3, slotSize * 0.95, 0.35, 2);
+        });
+        if (audible()) sound.block('sort', event.cargo.color, event.place);
+      }
+    }
+    if (event.kind === 'completed') {
+      const color = container.blocks.at(-1) ?? 0;
+      const tint = colorOf(color);
+      fx.later(stepSeconds * 0.9, () => {
+        fx.light(event.container);
+        fx.ring(middle.x, middle.y, tint, slotSize, slotSize * 3.6, 0.6, 4);
+        fx.confetti(middle.x, middle.y, [tint, '#ffffff', SIGNAL], 26, 420);
+        fx.jolt(4);
+      });
+      if (audible()) sound.complete(color);
+    }
+    if (event.kind === 'unlocked') {
+      fx.later(stepSeconds * 0.9, () => {
+        fx.light(event.container);
+        fx.sparks(near.x, near.y, '#ffffff', 22, 260);
+        fx.ring(near.x, near.y, '#ffffff', slotSize * 0.5, slotSize * 2.6, 0.5, 3);
+      });
+      if (audible()) sound.play('unlock');
+    }
+    if (event.kind === 'dumped') {
+      fx.sparks(near.x, near.y, WARNING, 24, 300);
+      fx.ring(middle.x, middle.y, WARNING, slotSize, slotSize * 3, 0.5, 3);
+      fx.jolt(9);
+      if (audible()) sound.play('dump');
     }
   }
 }
 
+/** The level is won: every container goes off in turn round the belt, then fireworks. */
+function celebrate(): void {
+  if (audible()) sound.play('win');
+  const layout = layoutNow();
+  const { slotSize } = layout;
+  fx.flash('#ffffff', 0.22);
+  const filled = runner.state.containers
+    .map((container, index) => ({ container, index }))
+    .filter(({ container }) => container.blocks.length > 0)
+    .sort((a, b) => a.container.cell - b.container.cell);
+  filled.forEach(({ container, index }, i) => {
+    const near = layout.containerBlock(container, container.capacity - 1);
+    const far = layout.containerBlock(container, 0);
+    const tint = colorOf(container.blocks[0] ?? 0);
+    fx.later(0.15 + i * 0.09, () => {
+      fx.light(index);
+      fx.ring((near.x + far.x) / 2, (near.y + far.y) / 2, tint, slotSize, slotSize * 4, 0.7, 4);
+      fx.confetti(far.x, far.y, [tint, '#ffffff'], 18, 460);
+    });
+  });
+  for (let i = 0; i < 9; i++) {
+    fx.later(0.5 + i * 0.3, () => {
+      const x = viewport.width * (0.12 + Math.random() * 0.76);
+      const y = viewport.height * (0.15 + Math.random() * 0.5);
+      const tint = PALETTE[Math.floor(Math.random() * PALETTE.length)] ?? SIGNAL;
+      fx.ring(x, y, tint, 4, 70 + Math.random() * 60, 0.7, 3);
+      fx.sparks(x, y, tint, 34, 420);
+      fx.confetti(x, y, [tint, SIGNAL, '#ffffff'], 16, 380);
+    });
+  }
+}
+
+/** The level is lost: the screen flinches, and the block that ran out of laps bursts. */
+function mourn(): void {
+  if (audible()) sound.play('lose');
+  fx.flash(WARNING, 0.3);
+  fx.jolt(14);
+  const { state } = runner;
+  const layout = layoutNow();
+  const limit = travelLimit(state);
+  state.belt.forEach((item, cell) => {
+    const spent = state.status === 'outOfLaps' && item?.kind === 'block' && item.travelled >= limit;
+    if (!item || (state.status === 'outOfLaps' && !spent)) return;
+    const p = layout.beltPoint(cell);
+    fx.sparks(p.x, p.y, WARNING, spent ? 40 : 8, spent ? 380 : 160);
+    if (spent) fx.ring(p.x, p.y, WARNING, layout.blockSize * 0.5, layout.blockSize * 3, 0.6, 4);
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Frame
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * The music has two reading heads, facing each other across the belt, each in the middle of
+ * one half: with the bridge down, each loop keeps its own.
+ */
+function headCells(): number[] {
+  const size = runner.state.belt.length;
+  const quarter = Math.floor(size / 4);
+  return [quarter, quarter + Math.floor(size / 2)];
+}
+
+/** How much of the level is sorted, 0 to 1: the share of its blocks sitting in completed containers. */
+function progress(): number {
+  const { containers, belt } = runner.state;
+  const all =
+    containers.reduce((sum, c) => sum + c.blocks.length + c.leaving.length, 0) + belt.filter((item) => item !== null).length;
+  const sorted = containers.reduce((sum, c) => sum + (isComplete(c) ? c.blocks.length : 0), 0);
+  return all > 0 ? sorted / all : 0;
+}
+
+/** After each step of the belt: flourishes, the automatic player's turn if it is playing, and the music. */
+function afterStep(events: GameEvent[], nth: number, stepSeconds: number): void {
+  react(events, stepSeconds);
+  if (mode.kind === 'demo') demonstrate();
+
+  const { state } = runner;
+  const now = performance.now();
+  if (state.ticks % 4 === 0) beatAt = now;
+  const notes = headCells().flatMap((cell, head) => {
+    const item = state.belt[cell];
+    const before = item ? runner.previousCells.get(item.id) : undefined;
+    if (!item || before === undefined || before === cell) return [];
+    headsAt[head] = now;
+    return [{ color: item.kind === 'block' ? item.color : -1, head }];
+  });
+  if (!audible()) return;
+  const limit = travelLimit(state);
+  sound.step({
+    index: state.ticks,
+    seconds: stepSeconds,
+    progress: progress(),
+    alarm: limit > 0 && state.belt.some((item) => item?.kind === 'block' && limit - item.travelled <= state.belt.length),
+    notes,
+    delay: nth * stepSeconds,
+  });
+}
+
 let last = performance.now();
+let cursor = '';
 
 function frame(now: number): void {
   // Fixed-step simulation; long gaps (background tab) are not replayed.
   const elapsed = Math.min((now - last) / 1000, 0.25);
   last = now;
-  if (!paused && !busy()) react(runner.advance(elapsed * tuning.ticksPerSecond * speed), now);
+  const demoing = mode.kind === 'demo';
+  const running = demoing ? screens.current() === 'home' && !panel.isOpen() : !paused && !busy();
+  if (running) {
+    const pace = tuning.ticksPerSecond * (demoing ? DEMO_PACE : speed);
+    const direction = runner.state.direction;
+    let nth = 0;
+    runner.advance(elapsed * pace, (events) => afterStep(events, nth++, 1 / pace));
+    if (runner.state.status === 'playing') travel += elapsed * pace * direction;
+  }
+  fx.update(elapsed, runner.state.direction, runner.state.split);
 
   const { state } = runner;
-  if (state.status !== 'playing' && !endScreenShown) {
-    endScreenAt ??= now + END_SCREEN_DELAY_MS;
+  if (state.status !== 'playing' && !outcomeMarked) {
+    outcomeMarked = true;
+    if (state.status === 'won') celebrate();
+    else mourn();
+  }
+  if (demoing) {
+    // The demonstration goes on to another level by itself.
+    if (state.status !== 'playing') demoOverAt ??= now + DEMO_REST_MS;
+    if (demoOverAt !== null && now >= demoOverAt) playDemo();
+  } else if (state.status !== 'playing' && !endScreenShown) {
+    endScreenAt ??= now + (state.status === 'won' ? WIN_SCREEN_DELAY_MS : LOSS_SCREEN_DELAY_MS);
     if (now >= endScreenAt && !busy()) {
       endScreenShown = true;
       showEnd();
     }
   }
 
-  effects = effects
-    .map((effect) => ({ ...effect, age: (now - effect.start) / EFFECT_MS }))
-    .filter((effect) => effect.age < 1);
   if (refused && now >= refused.until) refused = null;
+  if (refusedControl && now >= refusedControl.until) refusedControl = null;
 
   const layout = layoutNow();
-  const pointed = hoverPoint && state.status === 'playing' && !busy() ? hoverPoint : null;
+  const pointed = hoverPoint && playable() ? hoverPoint : null;
   const hover = refused?.hit ?? (pointed ? hitContainerBlock(layout, state.containers, pointed) : null);
   const hovered = hover ? state.containers[hover.container] : undefined;
+  const hoverLegal = !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index);
+  const control = pointed && !hover ? controlAt(layout, pointed) : null;
+
+  const wanted = (hover && hoverLegal) || control ? 'pointer' : 'default';
+  if (wanted !== cursor) {
+    cursor = wanted;
+    if (canvas) canvas.style.cursor = wanted;
+  }
 
   draw(ctx, viewport, {
     state,
@@ -466,16 +766,24 @@ function frame(now: number): void {
     lastEvents: runner.lastEvents,
     alpha: runner.alpha,
     hover,
-    hoverLegal: !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index),
-    effects,
+    hoverLegal,
+    control,
+    refusedControl: refusedControl?.control ?? null,
+    fx,
     top: BAR_HEIGHT,
     time: now,
+    travel,
+    beat: Math.exp(-Math.max(now - beatAt, 0) / 170),
+    spectrum: running && audible() ? sound.spectrum() : null,
+    accent: ACCENTS[mood % ACCENTS.length] ?? SIGNAL,
+    heads: headCells().map((cell, head) => ({ cell, lit: Math.exp(-Math.max(now - (headsAt[head] ?? -Infinity), 0) / 220) })),
   });
   updateBar();
   requestAnimationFrame(frame);
 }
 
 function updateBar(): void {
+  if (mode.kind === 'demo') return;
   const { state } = runner;
   const capacity = beltCapacity(state);
   const belt = t.barBelt(capacity - freeCells(state), capacity);
@@ -509,7 +817,7 @@ function updateBar(): void {
 // The address decides where the game opens:
 // - a level or a setting (`?seed=`, `?colors=`, a share link): free play, replaying a shared position;
 // - `?stage=2&level=3`: that campaign level;
-// - nothing: the home screen, over the level the player would continue with.
+// - nothing: the home screen, over the machine playing by itself.
 const asksForFreePlay = ['seed', 'sample', 'at', ...tuningFields.map((field) => field.key)].some((key) =>
   params.has(key),
 );
@@ -527,8 +835,6 @@ if (asksForFreePlay) {
   const lastLevel = (stageLevels[stage] ?? []).length - 1;
   playCampaign(stage, Math.min(Math.max((intParam('level') ?? 1) - 1, 0), lastLevel));
 } else {
-  const resumeAt = firstUnwon(save.stars, stageLevels);
-  playCampaign(resumeAt.stage, resumeAt.level);
   showHome();
 }
 

@@ -21,12 +21,25 @@ interface Loop {
   r: number;
 }
 
+/** The bridge across the loop: two lanes side by side, each joining two cells of the belt. */
+export interface BridgeLayout {
+  /** Each lane as the two belt cells it joins, with where they are on screen. */
+  lanes: { cells: [number, number]; ends: [Point, Point] }[];
+  /** The middle of the bridge, between its lanes. */
+  center: Point;
+  /** The two points where the bridge meets the belt, between the cells it separates. */
+  junctions: [LoopPoint, LoopPoint];
+}
+
 export interface Layout {
   /** Size of a block on the belt. */
   blockSize: number;
   /** Size of a block inside a container. */
   slotSize: number;
   loop: Loop;
+  /** The room inside the loop, where the machine's controls are. */
+  interior: Loop;
+  bridge: BridgeLayout | null;
   /** Center of a belt cell; fractional cells give points in between. */
   beltPoint(cell: number): LoopPoint;
   /** Center of the place a container block occupies, index 0 being the bottom (farthest from the belt). */
@@ -100,9 +113,11 @@ export function computeLayout(viewport: Viewport, level: Level, top: number): La
   const fill = 0.86;
   const basePerimeter = 2 * (innerW + innerH) - CORNER_LOSS * CORNER_RATIO * inner;
   const perimeterPerBlock = depth * (8 - 2 * CORNER_LOSS * CORNER_RATIO);
+  // A level with controls keeps more room inside the loop, where they are.
+  const narrowest = level.rules.reversible || level.bridge ? 3.3 : 2.6;
   const blockSize = Math.min(
     (fill * basePerimeter) / (level.beltSize + fill * perimeterPerBlock),
-    inner / (2 * depth + 2),
+    inner / (2 * depth + (narrowest > 3 ? narrowest : 2)),
     MAX_BLOCK,
   );
 
@@ -114,7 +129,7 @@ export function computeLayout(viewport: Viewport, level: Level, top: number): La
   // The short side keeps a few blocks of width so the loop does not collapse into a solid bar;
   // the long side then gives the perimeter the cells need.
   const shortMax = Math.min(maxW, maxH);
-  const short = Math.min(shortMax, Math.max((shortMax * target) / maxPerimeter, blockSize * 2.6));
+  const short = Math.min(shortMax, Math.max((shortMax * target) / maxPerimeter, blockSize * narrowest));
   const long = Math.min(
     Math.max(maxW, maxH),
     Math.max(short, (target + CORNER_LOSS * CORNER_RATIO * short) / 2 - short),
@@ -129,14 +144,52 @@ export function computeLayout(viewport: Viewport, level: Level, top: number): La
     r: Math.min(loopW, loopH) * CORNER_RATIO,
   };
 
-  const step = perimeter(loop) / level.beltSize;
-  const beltPoint = (cell: number): LoopPoint => pointOnLoop(loop, cell * step);
+  const around = perimeter(loop);
+  const step = around / level.beltSize;
+  // Cells may start anywhere along the loop. With a bridge, they start where its two ends face
+  // each other across the narrow side of the loop, so that it crosses straight over.
+  let start = 0;
+  if (level.bridge) {
+    const [a, b] = level.bridge;
+    const straight = loop.w - 2 * loop.r;
+    // Two points facing each other across the loop are at distances adding up to this.
+    const facing = loop.w >= loop.h ? around / 2 + straight : straight;
+    const half = around / 2;
+    start = ((((facing - (a + b + 1) * step) / 2) % half) + half) % half;
+  }
+  const beltPoint = (cell: number): LoopPoint => pointOnLoop(loop, cell * step + start);
   const slotSize = blockSize * SLOT_RATIO;
+
+  const inset = blockSize * 0.74;
+  const interior: Loop = {
+    x: loop.x + inset,
+    y: loop.y + inset,
+    w: Math.max(loop.w - 2 * inset, 1),
+    h: Math.max(loop.h - 2 * inset, 1),
+    r: Math.max(loop.r - inset, Math.min(loop.w, loop.h) * 0.08, 3),
+  };
+
+  let bridge: BridgeLayout | null = null;
+  if (level.bridge) {
+    const [a, b] = level.bridge;
+    const lane = (from: number, to: number): BridgeLayout['lanes'][number] => ({
+      cells: [from, to],
+      ends: [beltPoint(from), beltPoint(to)],
+    });
+    const junctions: [LoopPoint, LoopPoint] = [beltPoint(a + 0.5), beltPoint(b + 0.5)];
+    bridge = {
+      lanes: [lane(a, (b + 1) % level.beltSize), lane(b, (a + 1) % level.beltSize)],
+      center: { x: (junctions[0].x + junctions[1].x) / 2, y: (junctions[0].y + junctions[1].y) / 2 },
+      junctions,
+    };
+  }
 
   return {
     blockSize,
     slotSize,
     loop,
+    interior,
+    bridge,
     beltPoint,
     containerBlock: ({ cell, capacity }, index) => {
       const p = beltPoint(cell);
@@ -169,4 +222,36 @@ export function hitContainerBlock(layout: Layout, containers: Container[], point
     }
   }
   return best;
+}
+
+/** One of the machine's controls: the lever that reverses the belt, the bridge that cuts it in two. */
+export type Control = 'lever' | 'bridge';
+
+/** Distance from a point to the segment between two others. */
+function distanceToSegment(point: Point, from: Point, to: Point): number {
+  const dx = to.x - from.x;
+  const dy = to.y - from.y;
+  const along = ((point.x - from.x) * dx + (point.y - from.y) * dy) / Math.max(dx * dx + dy * dy, 1e-6);
+  const t = Math.min(Math.max(along, 0), 1);
+  return Math.hypot(point.x - (from.x + t * dx), point.y - (from.y + t * dy));
+}
+
+/**
+ * The control under a point, whether or not the level has it: the bridge along its lanes, the
+ * lever anywhere else inside the loop.
+ */
+export function hitControl(layout: Layout, point: Point): Control | null {
+  const { bridge, interior, blockSize } = layout;
+  if (bridge) {
+    const reach = Math.max(blockSize * 1.25, MIN_TOUCH_TARGET / 2);
+    if (distanceToSegment(point, bridge.junctions[0], bridge.junctions[1]) <= reach) return 'bridge';
+  }
+  // A thin loop leaves little room inside: the target grows to stay a fingertip wide.
+  const grow = Math.max(0, MIN_TOUCH_TARGET - Math.min(interior.w, interior.h)) / 2;
+  const inside =
+    point.x >= interior.x - grow &&
+    point.x <= interior.x + interior.w + grow &&
+    point.y >= interior.y - grow &&
+    point.y <= interior.y + interior.h + grow;
+  return inside ? 'lever' : null;
 }

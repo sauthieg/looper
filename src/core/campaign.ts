@@ -1,4 +1,4 @@
-import { rate, type Rating } from './bot';
+import { fewestPicks, rate, type Rating } from './bot';
 import { generateLevel, type GeneratorParams } from './generator';
 import type { Level, Rules } from './types';
 
@@ -6,11 +6,13 @@ export type StageId =
   | 'belt'
   | 'reserved'
   | 'laps'
+  | 'reverse'
   | 'tighter'
   | 'hidden'
   | 'sizes'
   | 'noRoom'
   | 'keys'
+  | 'bridge'
   | 'surprise'
   | 'sequences'
   | 'order'
@@ -27,12 +29,31 @@ export interface Stage {
    * the generator, so a stage built on reserved containers has to ask for them.
    */
   minReserved: number;
+  /**
+   * The control this stage introduces. Its levels are then only those where an automatic
+   * player wins in fewer picks with that control than without, or cannot win without it.
+   */
+  needs?: Control;
+}
+
+/** One of the machine's controls: the lever that reverses the belt, the bridge that cuts it in two. */
+type Control = 'lever' | 'bridge';
+
+/** Games the planner plays, with and without a control, to tell whether the control pays. */
+const GAMES_TO_COMPARE = 6;
+
+function controlPays(level: Level, control: Control): boolean {
+  const without: Level =
+    control === 'lever' ? { ...level, rules: { ...level.rules, reversible: false } } : { ...level, bridge: null };
+  const withIt = fewestPicks(level, GAMES_TO_COMPARE);
+  const withoutIt = fewestPicks(without, GAMES_TO_COMPARE);
+  return withIt !== null && (withoutIt === null || withIt < withoutIt);
 }
 
 /** Whether a generated level actually shows what its stage is about. */
 export function fitsStage(stage: Stage, level: Level): boolean {
   const reserved = level.containers.filter((c) => c.goal !== null && c.goal.every((color) => color === c.goal?.[0]));
-  return reserved.length >= stage.minReserved;
+  return reserved.length >= stage.minReserved && (stage.needs === undefined || controlPays(level, stage.needs));
 }
 
 const shape: GeneratorParams = {
@@ -45,6 +66,7 @@ const shape: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
+  bridge: false,
 };
 
 const free: Rules = {
@@ -52,6 +74,7 @@ const free: Rules = {
   beltLimit: 0,
   fillOrder: false,
   surpriseEvery: 0,
+  reversible: false,
 };
 
 /**
@@ -78,6 +101,13 @@ export const stages: Stage[] = [
     minReserved: 2,
   },
   {
+    id: 'reverse',
+    params: { ...shape, colors: 4, coloredRatio: 0.5 },
+    rules: { ...free, maxLaps: 4, reversible: true },
+    minReserved: 2,
+    needs: 'lever',
+  },
+  {
     id: 'tighter',
     params: shape,
     rules: { ...free, maxLaps: 4, beltLimit: 7 },
@@ -99,7 +129,7 @@ export const stages: Stage[] = [
     id: 'noRoom',
     // A single empty container is harsh: more laps and fewer reserved containers than the stages before.
     params: { ...shape, emptyContainers: 1, hiddenRatio: 0.3 },
-    rules: { ...free, maxLaps: 6 },
+    rules: { ...free, maxLaps: 6, reversible: true },
     minReserved: 1,
   },
   {
@@ -109,6 +139,13 @@ export const stages: Stage[] = [
     minReserved: 0,
   },
   {
+    id: 'bridge',
+    params: { ...shape, bridge: true, beltSize: 12 },
+    rules: { ...free, maxLaps: 4 },
+    minReserved: 0,
+    needs: 'bridge',
+  },
+  {
     id: 'surprise',
     params: shape,
     rules: { ...free, maxLaps: 6, surpriseEvery: 120 },
@@ -116,7 +153,7 @@ export const stages: Stage[] = [
   },
   {
     id: 'sequences',
-    params: { ...shape, sequences: 2 },
+    params: { ...shape, sequences: 2, bridge: true },
     rules: { ...free, maxLaps: 4 },
     minReserved: 0,
   },
@@ -128,8 +165,8 @@ export const stages: Stage[] = [
   },
   {
     id: 'everything',
-    params: { ...shape, colors: 6, keyLocks: 2, sequences: 2, beltSize: 14 },
-    rules: { ...free, maxLaps: 6, fillOrder: true },
+    params: { ...shape, colors: 6, keyLocks: 2, sequences: 2, beltSize: 14, bridge: true },
+    rules: { ...free, maxLaps: 6, fillOrder: true, reversible: true },
     minReserved: 2,
   },
 ];
@@ -197,8 +234,27 @@ export type Stars = Record<string, number>;
 /** Levels of a stage that must be won before the next stage opens: a hard last level never blocks the way. */
 export const WINS_TO_OPEN_NEXT_STAGE = 5;
 
-/** Stars are kept per stage and seed, so a rebuilt level list starts its new levels clean. */
-export const levelKey = (stage: number, level: CampaignLevel): string => `${stage}:${level.seed}`;
+/**
+ * Stars are kept per stage and seed, so a rebuilt level list starts its new levels clean; and
+ * by the name of the stage rather than its number, so a stage added in the middle moves nothing.
+ */
+export const levelKey = (stage: number, level: CampaignLevel): string => `${stages[stage]?.id ?? stage}:${level.seed}`;
+
+/** The stages as they were numbered when stars were kept by stage number, to read old saves. */
+export const STAGES_BEFORE_NAMES: StageId[] = [
+  'belt',
+  'reserved',
+  'laps',
+  'tighter',
+  'hidden',
+  'sizes',
+  'noRoom',
+  'keys',
+  'surprise',
+  'sequences',
+  'order',
+  'everything',
+];
 
 /** What the progress rules need to know: the levels of each stage, in order. */
 export type LevelList = CampaignLevel[][];
@@ -215,9 +271,12 @@ export function stageStars(stars: Stars, levels: LevelList, stage: number): numb
 const winsIn = (stars: Stars, levels: LevelList, stage: number): number =>
   (levels[stage] ?? []).filter((_, level) => starsOn(stars, levels, stage, level) > 0).length;
 
-/** The first stage is always open; each later one opens once enough levels of the stage before are won. */
+/**
+ * The first stage is always open; each later one opens once enough levels of the stage before
+ * are won. A stage already played stays open, even when a stage added before it is still to win.
+ */
 export function isStageOpen(stars: Stars, levels: LevelList, stage: number): boolean {
-  if (stage <= 0) return true;
+  if (stage <= 0 || winsIn(stars, levels, stage) > 0) return true;
   const needed = Math.min(WINS_TO_OPEN_NEXT_STAGE, (levels[stage - 1] ?? []).length);
   return isStageOpen(stars, levels, stage - 1) && winsIn(stars, levels, stage - 1) >= needed;
 }

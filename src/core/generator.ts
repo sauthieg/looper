@@ -1,5 +1,5 @@
 import { createRng, type Rng } from './rng';
-import type { Color, ContainerSpec, Level, Rules } from './types';
+import type { Bridge, Color, ContainerSpec, Level, Rules } from './types';
 
 export interface GeneratorParams {
   colors: number;
@@ -21,6 +21,8 @@ export interface GeneratorParams {
   keyLocks: number;
   /** Share of the blocks below the top ones that start with their color hidden; 0 for none. */
   hiddenRatio: number;
+  /** A bridge across the middle of the loop, which the player may close to cut the belt in two. */
+  bridge: boolean;
 }
 
 /** The belt needs a cell for every container, and these settings ask for more containers than that. */
@@ -97,7 +99,13 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
 
   // The fill order is about the reserved containers.
   const reserved = containers.flatMap((container, i) => (container.goal && !isSequence(container.goal) ? [i] : []));
-  return { beltSize: params.beltSize, rules, order: shuffle(reserved, rng), containers };
+  return { beltSize: params.beltSize, rules, order: shuffle(reserved, rng), containers, bridge: bridgeAcross(params) };
+}
+
+/** The bridge cuts the belt into two halves; containers are spread evenly, so each half has its share. */
+function bridgeAcross(params: GeneratorParams): Bridge | null {
+  const half = Math.floor(params.beltSize / 2);
+  return params.bridge && half >= 2 ? [half - 1, params.beltSize - 1] : null;
 }
 
 const isSequence = (goal: Color[]): boolean => goal.some((color) => color !== goal[0]);

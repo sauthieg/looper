@@ -101,6 +101,44 @@ export function takes(state: GameState, container: Container, cargo: Cargo): boo
 // Belt
 // ---------------------------------------------------------------------------------------------
 
+/** The next cell toward increasing cells; a closed bridge sends its two cells across instead. */
+function clockwise(state: GameState, cell: number): number {
+  const size = state.belt.length;
+  if (state.split && state.bridge) {
+    const [a, b] = state.bridge;
+    if (cell === a) return (b + 1) % size;
+    if (cell === b) return (a + 1) % size;
+  }
+  return (cell + 1) % size;
+}
+
+function counterClockwise(state: GameState, cell: number): number {
+  const size = state.belt.length;
+  if (state.split && state.bridge) {
+    const [a, b] = state.bridge;
+    if (cell === (b + 1) % size) return a;
+    if (cell === (a + 1) % size) return b;
+  }
+  return (cell - 1 + size) % size;
+}
+
+/** The cell an item on this one moves to, the way the belt runs now. */
+export const cellAfter = (state: GameState, cell: number): number =>
+  state.direction > 0 ? clockwise(state, cell) : counterClockwise(state, cell);
+
+/** The cell an item arriving on this one comes from. */
+export const cellBefore = (state: GameState, cell: number): number =>
+  state.direction > 0 ? counterClockwise(state, cell) : clockwise(state, cell);
+
+/** The cells an item starting here goes through, itself first, until it would come back: its loop. */
+export function loopFrom(state: GameState, cell: number): number[] {
+  const loop = [cell];
+  for (let next = cellAfter(state, cell); next !== cell && loop.length < state.belt.length; next = cellAfter(state, next)) {
+    loop.push(next);
+  }
+  return loop;
+}
+
 /** Items on the belt or about to enter it. */
 export function circulating(state: GameState): BeltItem[] {
   return [
@@ -118,6 +156,19 @@ export function beltCapacity(state: GameState): number {
 /** Room left on the belt for a new pick. */
 export function freeCells(state: GameState): number {
   return beltCapacity(state) - circulating(state).length;
+}
+
+/**
+ * Room for a pick from the container at this cell: what the belt as a whole may still carry,
+ * and, with the bridge closed, no more than the loop that container stands on can hold.
+ */
+export function roomAt(state: GameState, cell: number): number {
+  const free = freeCells(state);
+  if (!state.split) return free;
+  const loop = new Set(loopFrom(state, cell));
+  const riding = [...loop].filter((at) => state.belt[at] !== null).length;
+  const leaving = state.containers.reduce((sum, c) => sum + (loop.has(c.cell) ? c.leaving.length : 0), 0);
+  return Math.min(free, loop.size - riding - leaving);
 }
 
 /** Cells a block may travel before the game is lost; 0 for no limit. */

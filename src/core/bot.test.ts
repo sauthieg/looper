@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { playout, rankByDifficulty, rate } from './bot';
+import { fewestPicks, playout, rankByDifficulty, rate } from './bot';
 import { generateLevel, type GeneratorParams } from './generator';
 import { box, noRules, reservedFor } from './testing';
 import type { ContainerSpec, Level, Rules } from './types';
@@ -9,6 +9,7 @@ const level = (containers: ContainerSpec[], rules: Partial<Rules> = {}): Level =
   rules: { ...noRules, ...rules },
   order: [],
   containers,
+  bridge: null,
 });
 
 const params: GeneratorParams = {
@@ -21,6 +22,7 @@ const params: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
+  bridge: false,
 };
 
 describe('playout', () => {
@@ -47,6 +49,27 @@ describe('playout', () => {
     const careless = playout(generated, 'greedy', 1);
     expect(planned.won).toBe(true);
     if (careless.won) expect(planned.picks).toBeLessThanOrEqual(careless.picks);
+  });
+});
+
+describe('the machine controls', () => {
+  it('reverses the belt when that saves picks', () => {
+    // Both blocks belong just behind their container. Clockwise, each lands in a spare container
+    // first and has to be picked again; the other way round, each goes straight home.
+    const containers = [
+      box(2, [0, 1]),
+      box(1, [], { goal: reservedFor(0, 1) }),
+      box(0, [], { goal: reservedFor(1, 1) }),
+      box(3, [], { capacity: 2 }),
+      box(4, [], { capacity: 2 }),
+    ];
+    expect(fewestPicks(level(containers), 8)).toBe(4);
+    expect(fewestPicks(level(containers, { reversible: true }), 8)).toBe(2);
+  });
+
+  it('plays levels with a bridge', () => {
+    const generated = generateLevel(3, { ...params, bridge: true }, { ...noRules, maxLaps: 4 });
+    expect(playout(generated, 'planner', 1).won).toBe(true);
   });
 });
 

@@ -24,12 +24,14 @@ export const defaultTuning: Tuning = {
   hiddenRatio: 0.3,
   fillOrder: false,
   surpriseEvery: 0,
+  reversible: false,
+  bridge: false,
 };
 
 /** A setting as the panel shows it; its label and hint are texts looked up by key. */
 interface FieldBase {
   key: keyof Tuning;
-  group: 'level' | 'constraints' | 'pace';
+  group: 'level' | 'machine' | 'constraints' | 'pace';
 }
 export type Field = FieldBase & ({ kind: 'toggle' } | { kind: 'number'; min: number; max: number; step: number });
 
@@ -43,6 +45,8 @@ export const tuningFields: Field[] = [
   { key: 'variedSizes', group: 'level', kind: 'toggle' },
   { key: 'sequences', group: 'level', kind: 'number', min: 0, max: 8, step: 1 },
   { key: 'keyLocks', group: 'level', kind: 'number', min: 0, max: 3, step: 1 },
+  { key: 'reversible', group: 'machine', kind: 'toggle' },
+  { key: 'bridge', group: 'machine', kind: 'toggle' },
   { key: 'maxLaps', group: 'constraints', kind: 'number', min: 0, max: 12, step: 1 },
   { key: 'beltLimit', group: 'constraints', kind: 'number', min: 0, max: 24, step: 1 },
   { key: 'hiddenBlocks', group: 'constraints', kind: 'toggle' },

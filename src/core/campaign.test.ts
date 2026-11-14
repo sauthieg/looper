@@ -6,6 +6,7 @@ import {
   isLevelOpen,
   isStageOpen,
   levelAfter,
+  levelKey,
   selectSeeds,
   STAGE_LENGTH,
   stages,
@@ -91,7 +92,7 @@ describe('progress', () => {
   // Two stages of six levels and a last one of two, with seeds 1, 2, 3, ...
   const levels: LevelList = [6, 6, 2].map((count) => Array.from({ length: count }, (_, i) => ({ seed: i + 1, target: 10 })));
   const won = (...entries: [stage: number, level: number, stars: number][]): Stars =>
-    Object.fromEntries(entries.map(([stage, level, stars]) => [`${stage}:${level + 1}`, stars]));
+    Object.fromEntries(entries.map(([stage, level, stars]) => [levelKey(stage, { seed: level + 1, target: 10 }), stars]));
   const firstFive = (stage: number): [number, number, number][] => [0, 1, 2, 3, 4].map((level) => [stage, level, 1]);
 
   it('opens levels one after the other', () => {
@@ -109,8 +110,16 @@ describe('progress', () => {
     expect(isLevelOpen(stars, levels, 1, 1)).toBe(false);
   });
 
-  it('keeps a stage closed while an earlier one is', () => {
-    expect(isStageOpen(won(...firstFive(1)), levels, 2)).toBe(false);
+  it('keeps a stage closed while the one before is', () => {
+    expect(isStageOpen(won(...firstFive(0).slice(0, 4)), levels, 2)).toBe(false);
+  });
+
+  it('keeps a stage already played open, even if a stage added before it is still to win', () => {
+    const stars = won([1, 0, 1]);
+    expect(isStageOpen(stars, levels, 1)).toBe(true);
+    expect(isLevelOpen(stars, levels, 1, 1)).toBe(true);
+    // The stage after it still has to be earned.
+    expect(isStageOpen(stars, levels, 2)).toBe(false);
   });
 
   it('counts the stars of a stage', () => {

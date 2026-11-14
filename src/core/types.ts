@@ -49,7 +49,16 @@ export interface Rules {
   fillOrder: boolean;
   /** Every this many ticks, a filled container is dumped back onto the belt; 0 for never. */
   surpriseEvery: number;
+  /** The player may reverse the belt at any time, as often as wanted. */
+  reversible: boolean;
 }
+
+/**
+ * A bridge across the loop, between two junctions: one after each of these two cells. Closed,
+ * it cuts the belt into two smaller loops, each cell leading across the bridge instead of on to
+ * its neighbor.
+ */
+export type Bridge = [number, number];
 
 export interface Level {
   /** Number of cells around the belt, which is also how many items it can hold. */
@@ -58,14 +67,21 @@ export interface Level {
   /** Indices of the containers to fill first, in order, when `rules.fillOrder` is on. */
   order: number[];
   containers: ContainerSpec[];
+  /** The bridge the player may close and open at will; null without one. */
+  bridge: Bridge | null;
 }
 
 /** `jammed`: the belt is full and nothing on it can be sorted. `outOfLaps`: a block rode too long. */
 export type Status = 'playing' | 'won' | 'jammed' | 'outOfLaps';
 
 export interface GameState {
-  /** One entry per belt cell, null when free. Items move toward increasing cells. */
+  /** One entry per belt cell, null when free. */
   belt: (BeltItem | null)[];
+  /** Which way the belt runs: 1 toward increasing cells, -1 the other way. */
+  direction: 1 | -1;
+  bridge: Bridge | null;
+  /** Whether the bridge is closed, so that the belt runs as two separate loops. */
+  split: boolean;
   containers: Container[];
   rules: Rules;
   order: number[];

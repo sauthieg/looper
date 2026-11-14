@@ -1,7 +1,9 @@
 import {
+  cellAfter,
+  cellBefore,
   circulating,
   evaluateStatus,
-  freeCells,
+  roomAt,
   isComplete,
   isLocked,
   isSettled,
@@ -13,6 +15,9 @@ import type { BeltItem, Cargo, Container, GameEvent, GameState, Level } from './
 export function createGame(level: Level): GameState {
   const state: GameState = {
     belt: new Array<BeltItem | null>(level.beltSize).fill(null),
+    direction: 1,
+    bridge: level.bridge,
+    split: false,
     containers: level.containers.map((spec) => ({
       ...spec,
       blocks: [...spec.blocks],
@@ -39,13 +44,13 @@ export function createGame(level: Level): GameState {
 /**
  * Whether the top `count` blocks of a container can be sent to the belt. A pick is the top
  * block, alone or with the blocks of the same color directly under it, and needs room on the
- * belt for all of them.
+ * belt for all of them: on its own loop, when the bridge is closed.
  */
 export function canPick(state: GameState, containerIndex: number, count: number): boolean {
   const container = state.containers[containerIndex];
   if (state.status !== 'playing' || container === undefined || isLocked(container)) return false;
   if (!Number.isInteger(count) || count < 1 || count > container.blocks.length) return false;
-  if (freeCells(state) < count) return false;
+  if (roomAt(state, container.cell) < count) return false;
   const top = container.blocks.at(-1);
   return container.blocks.slice(-count).every((color) => color === top);
 }
@@ -77,6 +82,40 @@ function release(state: GameState, container: Container, count: number): void {
     enqueue({ kind: 'key', key: container.key });
     container.key = null;
   }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The machine's controls
+// ---------------------------------------------------------------------------------------------
+
+export const canReverse = (state: GameState): boolean => state.status === 'playing' && state.rules.reversible;
+
+/**
+ * Makes the belt run the other way; false if the level has no such lever. Like the bridge, it
+ * is not a pick and costs nothing: the blocks already riding pay for it in laps.
+ */
+export function reverse(state: GameState): boolean {
+  if (!canReverse(state)) return false;
+  state.direction = state.direction > 0 ? -1 : 1;
+  state.status = evaluateStatus(state);
+  return true;
+}
+
+/**
+ * The bridge may always be opened. It may only be closed once every picked block is on the belt:
+ * a group still entering was let out for the room of the whole belt, not of half of it.
+ */
+export const canSwitchBridge = (state: GameState): boolean =>
+  state.status === 'playing' &&
+  state.bridge !== null &&
+  (state.split || state.containers.every((container) => container.leaving.length === 0));
+
+/** Closes the bridge, cutting the belt into two loops, or opens it again. */
+export function switchBridge(state: GameState): boolean {
+  if (!canSwitchBridge(state)) return false;
+  state.split = !state.split;
+  state.status = evaluateStatus(state);
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -149,24 +188,37 @@ function advanceBelt(state: GameState): void {
   // While a group is leaving a container, the item arriving at its cell is held back.
   const held = new Set<number>();
   for (const container of state.containers) {
-    if (container.leaving.length > 0) held.add((container.cell - 1 + size) % size);
+    if (container.leaving.length > 0) held.add(cellBefore(state, container.cell));
   }
 
-  // An item moves if the next cell is free or is being vacated this tick. Resolve that
-  // backwards from a cell known not to move; without one the ring is full and rotates.
-  const anchor = belt.findIndex((item, cell) => item === null || held.has(cell));
-  const moves = new Array<boolean>(size).fill(anchor < 0);
-  for (let k = 1; anchor >= 0 && k < size; k++) {
-    const cell = (anchor - k + size) % size;
-    const next = (cell + 1) % size;
-    moves[cell] = belt[cell] !== null && !held.has(cell) && (belt[next] === null || moves[next] === true);
+  // An item moves if the next cell is free or is being vacated this tick. In each loop of the
+  // belt, resolve that backwards from a cell known not to move; without one the loop is full
+  // and rotates as a whole.
+  const moves = new Array<boolean>(size).fill(false);
+  const visited = new Array<boolean>(size).fill(false);
+  for (let start = 0; start < size; start++) {
+    if (visited[start]) continue;
+    const loop: number[] = [];
+    for (let cell = start; !visited[cell]; cell = cellAfter(state, cell)) {
+      visited[cell] = true;
+      loop.push(cell);
+    }
+    const anchor = loop.findIndex((cell) => belt[cell] === null || held.has(cell));
+    for (let k = 1; k <= loop.length; k++) {
+      const cell = loop[(anchor - k + 2 * loop.length) % loop.length] ?? start;
+      if (anchor < 0) moves[cell] = true;
+      else if (k < loop.length) {
+        const next = cellAfter(state, cell);
+        moves[cell] = belt[cell] !== null && !held.has(cell) && (belt[next] === null || moves[next] === true);
+      }
+    }
   }
 
   const advanced = new Array<BeltItem | null>(size).fill(null);
   belt.forEach((item, cell) => {
     if (!item) return;
     if (moves[cell]) item.travelled++;
-    advanced[moves[cell] ? (cell + 1) % size : cell] = item;
+    advanced[moves[cell] ? cellAfter(state, cell) : cell] = item;
   });
   state.belt = advanced;
 }
@@ -188,7 +240,7 @@ function surpriseDump(state: GameState): GameEvent[] {
   // Never snatch a win away at the last moment.
   if (circulating(state).length === 0 && state.containers.every(isSettled)) return [];
 
-  const filled = state.containers.filter((c) => isComplete(c) && c.blocks.length <= freeCells(state));
+  const filled = state.containers.filter((c) => isComplete(c) && c.blocks.length <= roomAt(state, c.cell));
   const victim = filled[state.ticks % Math.max(filled.length, 1)];
   if (!victim) return [];
   release(state, victim, victim.blocks.length);

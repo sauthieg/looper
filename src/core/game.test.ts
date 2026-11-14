@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canPick, createGame, pick, tick } from './game';
+import { canPick, createGame, pick, reverse, switchBridge, tick } from './game';
 import { box, noRules, reservedFor } from './testing';
 import type { Color, ContainerSpec, GameState, Level, Rules } from './types';
 
@@ -8,7 +8,7 @@ const level = (
   beltSize = 6,
   rules: Partial<Rules> = {},
   order: number[] = [],
-): Level => ({ beltSize, rules: { ...noRules, ...rules }, order, containers });
+): Level => ({ beltSize, rules: { ...noRules, ...rules }, order, containers, bridge: null });
 
 /** The belt as colors, keys showing as 'key'. */
 const colors = (state: GameState): (Color | 'key' | null)[] =>
@@ -258,5 +258,166 @@ describe('optional rules', () => {
     expect(state.containers[0]?.blocks).toEqual([]);
     expect(leaving(state, 0).length + colors(state).filter((c) => c === 1).length).toBe(2);
     expect(state.picks).toBe(0);
+  });
+});
+
+describe('reverse', () => {
+  const reversible = (containers: ContainerSpec[], beltSize = 6): GameState =>
+    createGame(level(containers, beltSize, { reversible: true }));
+
+  it('needs the lever, and is not a pick', () => {
+    const fixed = createGame(level([box(0, [0, 1])]));
+    expect(reverse(fixed)).toBe(false);
+    expect(fixed.direction).toBe(1);
+
+    const state = reversible([box(0, [0, 1])]);
+    expect(reverse(state)).toBe(true);
+    expect(state.direction).toBe(-1);
+    expect(state.picks).toBe(0);
+  });
+
+  it('makes the blocks on the belt turn back', () => {
+    const state = reversible([box(0, [9, 8])]);
+    place(state, 2, 5);
+    tick(state);
+    expect(colors(state)).toEqual([null, null, null, 5, null, null]);
+    reverse(state);
+    ticks(state, 2);
+    expect(colors(state)).toEqual([null, 5, null, null, null, null]);
+  });
+
+  it('sends a pick the short way round to a container just behind', () => {
+    // Clockwise, the block would meet the empty container first; the other way it finds its own color.
+    const state = reversible([box(1, [7, 1]), box(3, [], { capacity: 2 }), box(5, [1], { capacity: 2 })]);
+    reverse(state);
+    pick(state, 0, 1);
+    ticks(state, 4);
+    expect(state.containers[2]?.blocks).toEqual([1, 1]);
+    expect(state.containers[1]?.blocks).toEqual([]);
+  });
+
+  it('holds back the block arriving from the new side while a group leaves', () => {
+    const state = reversible([box(2, [9, 1, 1])]);
+    place(state, 3, 7);
+    reverse(state);
+    pick(state, 0, 2);
+    tick(state);
+    expect(colors(state)).toEqual([null, null, 1, 7, null, null]);
+    tick(state);
+    expect(colors(state)).toEqual([null, 1, 1, 7, null, null]);
+    tick(state);
+    expect(colors(state)).toEqual([1, 1, 7, null, null, null]);
+  });
+
+  it('keeps counting the cells travelled, whichever way they go', () => {
+    const state = createGame(level([box(0, [9, 8])], 4, { reversible: true, maxLaps: 1 }));
+    place(state, 1, 5);
+    ticks(state, 2);
+    reverse(state);
+    ticks(state, 2);
+    expect(state.status).toBe('outOfLaps');
+  });
+});
+
+describe('the bridge', () => {
+  /** Eight cells; closed, the bridge makes two loops: cells 4 to 7, and cells 0 to 3. */
+  const bridged = (containers: ContainerSpec[], rules: Partial<Rules> = {}): GameState =>
+    createGame({ ...level(containers, 8, rules), bridge: [3, 7] });
+
+  it('needs a bridge, and is not a pick', () => {
+    const plain = createGame(level([box(0, [0, 1])]));
+    expect(switchBridge(plain)).toBe(false);
+
+    const state = bridged([box(0, [0, 1])]);
+    expect(switchBridge(state)).toBe(true);
+    expect(state.split).toBe(true);
+    expect(state.picks).toBe(0);
+    switchBridge(state);
+    expect(state.split).toBe(false);
+  });
+
+  it('keeps each block in its own loop while closed', () => {
+    const state = bridged([box(0, [9, 8])]);
+    place(state, 2, 1);
+    place(state, 6, 2);
+    switchBridge(state);
+    ticks(state, 2);
+    // Cell 3 leads back to cell 0, and cell 7 back to cell 4.
+    expect(colors(state)).toEqual([1, null, null, null, 2, null, null, null]);
+    ticks(state, 4);
+    expect(colors(state)).toEqual([1, null, null, null, 2, null, null, null]);
+  });
+
+  it('lets blocks go all the way round again once opened', () => {
+    const state = bridged([box(0, [9, 8])]);
+    place(state, 3, 1);
+    switchBridge(state);
+    tick(state);
+    expect(colors(state)[0]).toBe(1);
+    switchBridge(state);
+    ticks(state, 4);
+    expect(colors(state)[4]).toBe(1);
+  });
+
+  it('keeps a block away from the containers of the other loop', () => {
+    const state = bridged([box(1, [7, 1]), box(2, [], { capacity: 2 }), box(5, [1], { capacity: 2 })]);
+    switchBridge(state);
+    pick(state, 0, 1);
+    ticks(state, 12);
+    // Its own color waits in the other loop: it lands in the empty container of this one.
+    expect(state.containers[1]?.blocks).toEqual([1]);
+    expect(state.containers[2]?.blocks).toEqual([1]);
+  });
+
+  it('runs both loops the other way when the belt is reversed', () => {
+    const state = bridged([box(0, [9, 8])], { reversible: true });
+    place(state, 0, 1);
+    place(state, 4, 2);
+    switchBridge(state);
+    reverse(state);
+    tick(state);
+    expect(colors(state)).toEqual([null, null, null, 1, null, null, null, 2]);
+  });
+
+  it('rotates a full loop on its own', () => {
+    const state = bridged([box(0, [9, 8])]);
+    [0, 1, 2, 3].forEach((cell) => place(state, cell, cell));
+    place(state, 5, 9);
+    switchBridge(state);
+    tick(state);
+    expect(colors(state)).toEqual([3, 0, 1, 2, null, null, 9, null]);
+  });
+
+  it('holds back the block coming over the bridge while a group leaves', () => {
+    const state = bridged([box(0, [9, 1, 1])]);
+    place(state, 3, 7);
+    switchBridge(state);
+    pick(state, 0, 2);
+    ticks(state, 2);
+    expect(colors(state).slice(0, 4)).toEqual([1, 1, null, 7]);
+    tick(state);
+    expect(colors(state).slice(0, 4)).toEqual([7, 1, 1, null]);
+  });
+
+  it('only lets out as many blocks as their own loop has room for', () => {
+    const state = bridged([box(0, [9, 1, 1, 1], { capacity: 4 })]);
+    place(state, 1, 7);
+    place(state, 2, 7);
+    switchBridge(state);
+    // Four cells in this loop, two taken: room for two more, whatever the other loop holds.
+    expect(canPick(state, 0, 3)).toBe(false);
+    expect(canPick(state, 0, 2)).toBe(true);
+  });
+
+  it('cannot be closed while picked blocks are still entering the belt', () => {
+    const state = bridged([box(0, [9, 1, 1, 1], { capacity: 4 })]);
+    pick(state, 0, 3);
+    tick(state);
+    expect(switchBridge(state)).toBe(false);
+    ticks(state, 2);
+    expect(switchBridge(state)).toBe(true);
+    // Opening it again is always allowed.
+    pick(state, 0, 1);
+    expect(switchBridge(state)).toBe(true);
   });
 });

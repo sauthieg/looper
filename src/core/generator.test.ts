@@ -13,6 +13,7 @@ const params: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
+  bridge: false,
 };
 
 const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
@@ -141,5 +142,12 @@ describe('generateLevel', () => {
 
   it('rejects a belt too small for its containers', () => {
     expect(() => make(1, { beltSize: 6 })).toThrow();
+  });
+
+  it('builds a bridge across the middle of the belt only when asked for one', () => {
+    expect(make(1).bridge).toBeNull();
+    expect(make(1, { bridge: true }).bridge).toEqual([5, 11]);
+    // The rest of the level is the same with or without it.
+    expect({ ...make(1, { bridge: true }), bridge: null }).toEqual(make(1));
   });
 });

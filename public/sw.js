@@ -1,6 +1,6 @@
 // Offline play: everything the page fetches from its own address is kept, served from the cache
 // when there is one, and refreshed in the background so the next visit gets the newer version.
-const CACHE = 'looper-v1';
+const CACHE = 'looper-v2';
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (event) => event.waitUntil(self.clients.claim()));

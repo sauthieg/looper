@@ -48,6 +48,8 @@ export interface ScreenHandlers {
   onLab(): void;
   onSoundToggle(): void;
   isSoundOn(): boolean;
+  onMusicToggle(): void;
+  isMusicOn(): boolean;
   /** Called on every button press, for the click sound. */
   onPress(): void;
 }
@@ -57,6 +59,8 @@ export interface Screens {
   show(view: View): void;
   hide(): void;
   isOpen(): boolean;
+  /** The kind of screen shown, null when there is none. */
+  current(): View['kind'] | null;
 }
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = ''): HTMLElementTagNameMap[K] => {
@@ -68,11 +72,36 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text 
 
 const STAR = '★';
 
-/** Three stars, the earned ones lit. */
+/** Three stars, the earned ones lit, one after the other. */
 function starRow(earned: number, className: string): HTMLElement {
   const row = el('span', className);
-  for (let i = 0; i < 3; i++) row.append(el('span', i < earned ? 'star lit' : 'star', STAR));
+  for (let i = 0; i < 3; i++) {
+    const star = el('span', i < earned ? 'star lit' : 'star', STAR);
+    star.style.setProperty('--i', String(i));
+    row.append(star);
+  }
   return row;
+}
+
+/** The colors of the three blocks going round the logo. */
+const LOGO_BLOCKS = ['#ff4d5e', '#ffc933', '#22d3ee'];
+const LOGO_TRACK = 'M32 10 H88 A22 22 0 0 1 88 54 H32 A22 22 0 0 1 32 10 Z';
+
+/** The name of the game, its two o's drawn as one belt with blocks riding round it. */
+function logo(): HTMLElement {
+  const title = el('h1', 'logo');
+  title.setAttribute('aria-label', 'Looper');
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
+  const blocks = LOGO_BLOCKS.map((color, i) => {
+    const ride = still
+      ? ''
+      : `<animateMotion dur="3.6s" begin="${(-i * 1.2).toFixed(1)}s" repeatCount="indefinite" path="${LOGO_TRACK}"/>`;
+    const parked = still ? ` transform="translate(${32 + i * 28} 10)"` : '';
+    return `<rect x="-9" y="-9" width="18" height="18" rx="5" fill="${color}"${parked}>${ride}</rect>`;
+  });
+  const belt = `<svg class="logo-belt" viewBox="0 0 120 64" aria-hidden="true"><path d="${LOGO_TRACK}" fill="none" stroke="currentColor" stroke-width="9"/>${blocks.join('')}</svg>`;
+  title.innerHTML = `<span aria-hidden="true">L</span>${belt}<span aria-hidden="true">per</span>`;
+  return title;
 }
 
 /** The bar above the board and the screens over it, as plain DOM. */
@@ -113,12 +142,21 @@ export function createScreens(handlers: ScreenHandlers): Screens {
   let open = false;
   document.body.append(bar, overlay);
 
-  const soundButton = (): HTMLButtonElement => {
-    const node = button(handlers.isSoundOn() ? t.soundOn : t.soundOff, 'quiet', () => {
-      handlers.onSoundToggle();
-      node.textContent = handlers.isSoundOn() ? t.soundOn : t.soundOff;
+  /** A switch that says what it is set to: the sound, the music. */
+  const toggle = (label: () => string, flip: () => void): HTMLButtonElement => {
+    const node = button(label(), 'quiet', () => {
+      flip();
+      node.textContent = label();
     });
     return node;
+  };
+  const soundButtons = (): HTMLElement => {
+    const row = el('div', 'toggles');
+    row.append(
+      toggle(() => (handlers.isSoundOn() ? t.soundOn : t.soundOff), handlers.onSoundToggle),
+      toggle(() => (handlers.isMusicOn() ? t.musicOn : t.musicOff), handlers.onMusicToggle),
+    );
+    return row;
   };
 
   const render = (view: View): HTMLElement[] => {
@@ -128,9 +166,8 @@ export function createScreens(handlers: ScreenHandlers): Screens {
         button(view.continueLabel, 'primary', view.onContinue),
         button(t.levels, '', view.onLevels),
         button(t.freePlay, '', view.onFreePlay),
-        soundButton(),
       );
-      return [el('h1', 'logo', 'Looper'), el('p', 'tagline', t.tagline), actions, el('p', 'note', view.stars)];
+      return [logo(), el('p', 'tagline', t.tagline), actions, soundButtons(), el('p', 'note', view.stars)];
     }
 
     if (view.kind === 'levels') {
@@ -164,6 +201,7 @@ export function createScreens(handlers: ScreenHandlers): Screens {
   };
 
   let shown: BarInfo | null = null;
+  let kind: View['kind'] | null = null;
   return {
     setBar(info) {
       // Called every frame: only touch the page when something changed.
@@ -182,11 +220,17 @@ export function createScreens(handlers: ScreenHandlers): Screens {
       overlay.hidden = false;
       overlay.scrollTop = 0;
       open = true;
+      kind = view.kind;
+      // The home screen and the level list are places of their own: no level bar behind them.
+      bar.classList.toggle('away', view.kind !== 'message');
     },
     hide() {
       overlay.hidden = true;
       open = false;
+      kind = null;
+      bar.classList.remove('away');
     },
     isOpen: () => open,
+    current: () => kind,
   };
 }

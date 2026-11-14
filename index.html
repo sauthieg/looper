@@ -4,18 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Looper</title>
-    <meta name="description" content="Sort the blocks, mind the belt." />
-    <meta name="theme-color" content="#14161c" />
+    <meta name="description" content="Sort the blocks. Play the loop." />
+    <meta name="theme-color" content="#0a0b1e" />
     <link rel="manifest" href="manifest.webmanifest" />
     <link rel="icon" href="icon-192.png" />
     <link rel="apple-touch-icon" href="apple-touch-icon.png" />
     <style>
+      :root {
+        --bar: 44px;
+        --night: #0a0b1e;
+        --ink: #f1f0ff;
+        --dim: #9a9bd0;
+        --line: rgb(170 175 255 / 20%);
+        --glass: rgb(255 255 255 / 6%);
+        --panel: rgb(17 18 52 / 92%);
+        /* The machine's own light: the one thing to press, the stars. */
+        --signal: #ffd23f;
+        --signal-ink: #1c1640;
+        font: 15px/1.35 ui-rounded, 'SF Pro Rounded', 'Arial Rounded MT Bold', system-ui, sans-serif;
+        color: var(--ink);
+      }
       html,
       body {
         margin: 0;
         height: 100%;
         overflow: hidden;
-        background: #14161c;
+        background: var(--night);
       }
       canvas {
         display: block;
@@ -28,36 +42,49 @@
       select {
         font: inherit;
       }
-      :root {
-        --bar: 44px;
-        --ink: #e8eaf0;
-        --dim: #9aa0b4;
-        --line: #3d4354;
-        --panel: #1b1e27;
-        --button: #232733;
-        --accent: #42a5f5;
-        font: 15px system-ui, sans-serif;
-        color: var(--ink);
-      }
       button {
-        padding: 8px 14px;
+        padding: 8px 16px;
         border: 1px solid var(--line);
-        border-radius: 8px;
-        background: var(--button);
+        border-radius: 999px;
+        background: var(--glass);
         color: inherit;
+        font-weight: 600;
         cursor: pointer;
+        transition:
+          background-color 0.12s,
+          border-color 0.12s,
+          transform 0.08s;
+      }
+      button:hover:not(:disabled) {
+        border-color: rgb(190 195 255 / 45%);
+        background: rgb(255 255 255 / 11%);
+      }
+      button:active:not(:disabled) {
+        transform: scale(0.97);
+      }
+      button:focus-visible,
+      input:focus-visible {
+        outline: 2px solid var(--signal);
+        outline-offset: 2px;
       }
       button.primary {
-        border-color: var(--accent);
-        background: #1f4a75;
+        border-color: transparent;
+        background: var(--signal);
+        color: var(--signal-ink);
+        box-shadow: 0 6px 26px rgb(255 210 63 / 28%);
+      }
+      button.primary:hover:not(:disabled) {
+        border-color: transparent;
+        background: #ffdd66;
       }
       button.quiet {
         border-color: transparent;
         background: none;
         color: var(--dim);
+        font-weight: 500;
       }
       button:disabled {
-        opacity: 0.35;
+        opacity: 0.32;
         cursor: default;
       }
 
@@ -71,11 +98,16 @@
         align-items: center;
         gap: 10px;
         padding: 0 8px;
-        background: var(--panel);
-        border-bottom: 1px solid #262a35;
+        background: rgb(10 11 30 / 62%);
+        border-bottom: 1px solid rgb(170 175 255 / 12%);
+        backdrop-filter: blur(10px);
+        -webkit-backdrop-filter: blur(10px);
+      }
+      .bar.away {
+        visibility: hidden;
       }
       .bar-button {
-        min-width: 36px;
+        min-width: 34px;
         height: 32px;
         padding: 0 8px;
         font-size: 18px;
@@ -93,6 +125,9 @@
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
+      }
+      .bar-title {
+        font-weight: 700;
       }
       .bar-detail {
         font-size: 12px;
@@ -116,28 +151,52 @@
         gap: 14px;
         padding: 24px 16px;
         overflow-y: auto;
-        background: rgb(12 13 18 / 88%);
+        background: rgb(8 9 26 / 66%);
+        backdrop-filter: blur(5px);
+        -webkit-backdrop-filter: blur(5px);
         text-align: center;
       }
       .screen[hidden] {
         display: none;
       }
+      /* The machine keeps playing behind the home screen: let it show. */
       .screen.home {
-        background: rgb(12 13 18 / 94%);
+        gap: 18px;
+        background: radial-gradient(ellipse at center, rgb(8 9 26 / 78%) 0%, rgb(8 9 26 / 42%) 70%);
+        backdrop-filter: blur(2px);
+        -webkit-backdrop-filter: blur(2px);
       }
       .screen.levels {
         justify-content: flex-start;
-        background: #14161c;
+        background: rgb(8 9 26 / 94%);
       }
       .logo {
+        display: flex;
+        align-items: center;
         margin: 0;
-        font-size: clamp(44px, 14vw, 84px);
-        letter-spacing: 0.02em;
+        font-size: clamp(50px, 16vw, 104px);
+        font-weight: 900;
+        line-height: 1;
+        letter-spacing: -0.02em;
+        text-shadow: 0 0 44px rgb(124 108 255 / 65%);
+      }
+      /* The two o's of the name are one belt. */
+      .logo-belt {
+        width: 1.24em;
+        height: 0.66em;
+        margin: 0.1em 0.03em 0;
+        overflow: visible;
+        filter: drop-shadow(0 0 16px rgb(124 108 255 / 55%));
       }
       .tagline,
       .note {
         margin: 0;
         color: var(--dim);
+      }
+      .tagline {
+        font-size: 17px;
+        color: var(--ink);
+        opacity: 0.85;
       }
       .screen-actions {
         display: flex;
@@ -146,27 +205,51 @@
         width: min(320px, 100%);
       }
       .screen-actions button {
-        padding: 12px 14px;
+        padding: 13px 16px;
         font-size: 16px;
+      }
+      .toggles {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 4px;
       }
       .message-title {
         margin: 0;
-        font-size: clamp(28px, 8vw, 46px);
+        font-size: clamp(30px, 8.5vw, 50px);
+        font-weight: 900;
+        letter-spacing: -0.01em;
+        text-wrap: balance;
       }
       .message-text {
         margin: 0;
-        max-width: 34em;
-        line-height: 1.45;
+        max-width: 32em;
+        font-size: 16px;
+        line-height: 1.5;
+        text-wrap: pretty;
       }
       .star {
-        color: #4a5063;
+        display: inline-block;
+        color: rgb(170 175 255 / 22%);
       }
       .star.lit {
-        color: #ffca28;
+        color: var(--signal);
+        text-shadow: 0 0 18px rgb(255 210 63 / 60%);
       }
       .big-stars {
-        font-size: clamp(34px, 10vw, 54px);
-        letter-spacing: 0.1em;
+        font-size: clamp(40px, 12vw, 64px);
+        letter-spacing: 0.08em;
+      }
+      /* Stars earned land one after the other. */
+      .big-stars .star.lit {
+        animation: star-lands 0.45s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+        animation-delay: calc(var(--i) * 0.16s + 0.1s);
+      }
+      @keyframes star-lands {
+        from {
+          opacity: 0;
+          transform: scale(2.4) rotate(-30deg);
+        }
       }
       .screen-top {
         display: flex;
@@ -176,11 +259,13 @@
       }
       .screen-top h2 {
         margin: 0;
+        font-size: 24px;
+        font-weight: 900;
       }
       .stages {
         display: flex;
         flex-direction: column;
-        gap: 16px;
+        gap: 18px;
         width: min(560px, 100%);
         text-align: left;
       }
@@ -189,11 +274,16 @@
         align-items: baseline;
         justify-content: space-between;
         gap: 10px;
-        margin-bottom: 6px;
+        margin-bottom: 7px;
       }
       .stage-head h3 {
         margin: 0;
         font-size: 15px;
+        font-weight: 700;
+      }
+      .stage-head .note {
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
       }
       .stage.closed h3 {
         color: var(--dim);
@@ -208,49 +298,51 @@
         flex-direction: column;
         align-items: center;
         gap: 2px;
-        padding: 8px 0 6px;
+        padding: 9px 0 7px;
+        border-radius: 14px;
         font-size: 17px;
+        font-weight: 800;
       }
       .tile-stars {
         font-size: 10px;
         letter-spacing: 0.05em;
       }
+      .tile-stars .star.lit {
+        text-shadow: none;
+      }
 
       /* Free-play settings. */
       .config-panel {
         position: fixed;
-        right: 8px;
-        font-size: 13px;
-      }
-      .config-panel button {
-        padding: 3px 10px;
-        border-radius: 6px;
-      }
-      .config-panel {
         top: calc(var(--bar) + 6px);
+        right: 8px;
         box-sizing: border-box;
         width: min(340px, calc(100vw - 16px));
         max-height: calc(100dvh - var(--bar) - 14px);
         overflow-y: auto;
         padding: 12px 14px;
-        border: 1px solid #3d4354;
-        border-radius: 10px;
-        background: #1b1e27;
-        box-shadow: 0 8px 30px rgb(0 0 0 / 50%);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        background: var(--panel);
+        box-shadow: 0 12px 40px rgb(0 0 0 / 55%);
+        font-size: 13px;
+      }
+      .config-panel button {
+        padding: 4px 12px;
       }
       .config-panel[hidden] {
         display: none;
       }
       .config-panel h2 {
         margin: 0 0 8px;
-        font-size: 15px;
+        font-size: 16px;
+        font-weight: 800;
       }
       .config-panel h3 {
-        margin: 12px 0 4px;
-        font-size: 11px;
-        letter-spacing: 0.08em;
-        text-transform: uppercase;
-        color: #9aa0b4;
+        margin: 14px 0 4px;
+        font-size: 13px;
+        font-weight: 700;
+        color: var(--signal);
       }
       .config-row {
         display: flex;
@@ -261,19 +353,23 @@
       }
       .config-label small {
         display: block;
-        color: #7a8092;
+        color: var(--dim);
+      }
+      .config-row input[type='number'],
+      .config-share input {
+        padding: 3px 8px;
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        background: var(--night);
+        color: inherit;
       }
       .config-row input[type='number'] {
         width: 64px;
-        padding: 3px 6px;
-        border: 1px solid #3d4354;
-        border-radius: 6px;
-        background: #14161c;
-        color: inherit;
       }
       .config-row input[type='checkbox'] {
         width: 18px;
         height: 18px;
+        accent-color: var(--signal);
       }
       .config-actions {
         display: flex;
@@ -287,32 +383,28 @@
         gap: 6px;
         margin: 4px 0;
       }
-      .config-share select {
-        flex: 1;
-        min-width: 0;
-        padding: 3px 6px;
-        border: 1px solid #3d4354;
-        border-radius: 6px;
-        background: #14161c;
-        color: inherit;
-      }
       .config-share input {
         flex: 1 1 100%;
         min-width: 0;
-        padding: 3px 6px;
-        border: 1px solid #3d4354;
-        border-radius: 6px;
-        background: #14161c;
-        color: #9aa0b4;
+        color: var(--dim);
       }
       .config-error {
         min-height: 1em;
         margin: 8px 0 0;
-        color: #ff8a80;
+        color: #ff8a9c;
       }
       .config-keys {
         margin: 10px 0 0;
-        color: #7a8092;
+        color: var(--dim);
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        button {
+          transition: none;
+        }
+        .big-stars .star.lit {
+          animation: none;
+        }
       }
     </style>
   </head>
