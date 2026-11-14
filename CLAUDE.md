@@ -144,7 +144,7 @@ Only `src/core/` should survive a move to another rendering framework untouched.
 
 - Fully responsive: portrait and landscape are both first-class. Layout is computed from the viewport, not fixed pixel sizes.
 - Handle `devicePixelRatio` for crisp canvas output and re-layout on resize/orientation change.
-- Touch targets are at least 44 px across, whatever the block size (`hitContainerBlock`). On a phone in portrait, blocks of a large level are about 25 px: playable, but the layout still wastes vertical room there.
+- Touch targets are at least 44 px across, whatever the block size (`hitContainerBlock`, `hitControl`). The lever is the inside of the loop; a bridge takes the middle of it, so with both the lever is what is left on each side of the lanes, its target growing over the inner half of the belt. On a phone in portrait, blocks of a large level are about 25 px: playable, but the layout still wastes vertical room there.
 - Nothing has been tried on a real phone yet; phone sizes were only simulated in a desktop browser.
 
 ## Commands

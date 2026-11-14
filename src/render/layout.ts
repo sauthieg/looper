@@ -29,6 +29,8 @@ export interface BridgeLayout {
   center: Point;
   /** The two points where the bridge meets the belt, between the cells it separates. */
   junctions: [LoopPoint, LoopPoint];
+  /** Half the width of the bridge, both lanes together. */
+  half: number;
 }
 
 export interface Layout {
@@ -181,6 +183,8 @@ export function computeLayout(viewport: Viewport, level: Level, top: number): La
       lanes: [lane(a, (b + 1) % level.beltSize), lane(b, (a + 1) % level.beltSize)],
       center: { x: (junctions[0].x + junctions[1].x) / 2, y: (junctions[0].y + junctions[1].y) / 2 },
       junctions,
+      // The lanes are one cell apart, and each a little wider than a block.
+      half: step / 2 + blockSize * 0.56,
     };
   }
 
@@ -243,11 +247,13 @@ function distanceToSegment(point: Point, from: Point, to: Point): number {
 export function hitControl(layout: Layout, point: Point): Control | null {
   const { bridge, interior, blockSize } = layout;
   if (bridge) {
-    const reach = Math.max(blockSize * 1.25, MIN_TOUCH_TARGET / 2);
+    // The bridge is its two lanes and nothing beyond: what is left beside them is the lever's.
+    const reach = Math.max(bridge.half, MIN_TOUCH_TARGET / 2);
     if (distanceToSegment(point, bridge.junctions[0], bridge.junctions[1]) <= reach) return 'bridge';
   }
-  // A thin loop leaves little room inside: the target grows to stay a fingertip wide.
-  const grow = Math.max(0, MIN_TOUCH_TARGET - Math.min(interior.w, interior.h)) / 2;
+  // A thin loop leaves little room inside, and a bridge takes most of it: the lever's target
+  // then grows over the inner half of the belt, to stay a fingertip wide.
+  const grow = Math.max(0, (MIN_TOUCH_TARGET - Math.min(interior.w, interior.h)) / 2, bridge ? blockSize * 0.6 : 0);
   const inside =
     point.x >= interior.x - grow &&
     point.x <= interior.x + interior.w + grow &&

@@ -94,6 +94,7 @@ export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
   ctx.translate(scene.fx.shake.x, scene.fx.shake.y);
   drawDeck(ctx, scene);
   drawBelt(ctx, scene);
+  drawLever(ctx, scene);
   const next = nextInOrder(scene.state);
   const arriving = scene.lastEvents.filter((event): event is Sorted => event.kind === 'sorted');
   scene.state.containers.forEach((container, index) => {
@@ -176,8 +177,8 @@ function drawRoom(ctx: Ctx, viewport: Viewport, { layout, time, beat, accent }: 
 // ---------------------------------------------------------------------------------------------
 
 function drawDeck(ctx: Ctx, scene: Scene): void {
-  const { layout, state, fx } = scene;
-  const { interior, blockSize, bridge } = layout;
+  const { layout, state } = scene;
+  const { interior } = layout;
   const lever = state.rules.reversible;
   const lit = lever && scene.control === 'lever';
   const refused = scene.refusedControl === 'lever';
@@ -191,23 +192,39 @@ function drawDeck(ctx: Ctx, scene: Scene): void {
   ctx.stroke();
 
   drawMeter(ctx, scene);
-  if (!lever) return;
+}
 
-  // One wheel in the middle; with a bridge, one on each side of it.
+/**
+ * The lever: a wheel in the middle of the deck. With a bridge, which takes the middle, a wheel
+ * on each side of it instead, as large as the room left there, the belt's inner rail included.
+ */
+function drawLever(ctx: Ctx, scene: Scene): void {
+  const { layout, state, fx } = scene;
+  if (!state.rules.reversible) return;
+  const { interior, blockSize, bridge } = layout;
+  const lit = scene.control === 'lever';
   const wide = interior.w >= interior.h;
   const long = wide ? interior.w : interior.h;
   const short = wide ? interior.h : interior.w;
   const middle: Point = { x: interior.x + interior.w / 2, y: interior.y + interior.h / 2 };
-  const radius = Math.min(short * 0.27, blockSize * 0.62);
-  const end = (side: number): Point => ({
-    x: middle.x + (wide ? (side * long) / 2 : 0),
-    y: middle.y + (wide ? 0 : (side * long) / 2),
-  });
-  const places = bridge ? [between(end(-1), bridge.center, 0.5), between(end(1), bridge.center, 0.5)] : [middle];
+  const along = (point: Point): number => (wide ? point.x : point.y);
+  const at = (distance: number): Point => (wide ? { x: distance, y: middle.y } : { x: middle.x, y: distance });
+
+  let radius = Math.min(short * 0.27, blockSize * 0.62);
+  let places = [middle];
+  if (bridge) {
+    const reach = long / 2 + blockSize * 0.29;
+    const rooms = [
+      [along(middle) - reach, along(bridge.center) - bridge.half],
+      [along(bridge.center) + bridge.half, along(middle) + reach],
+    ];
+    radius = Math.max(Math.min(radius, ...rooms.map(([from = 0, to = 0]) => (to - from) * 0.36)), blockSize * 0.16);
+    places = rooms.map(([from = 0, to = 0]) => at((from + to) / 2));
+  }
   for (const place of places) {
     ctx.beginPath();
-    ctx.arc(place.x, place.y, radius * 1.55, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(8, 9, 30, 0.72)';
+    ctx.arc(place.x, place.y, radius * 1.4, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(8, 9, 30, 0.82)';
     ctx.fill();
     if (lit) glow(ctx, place.x, place.y, radius * 3, SIGNAL, 0.3);
     drawWheel(ctx, place, radius, fx.wheel, state.direction, lit ? '#fff3c4' : SIGNAL);

@@ -398,6 +398,19 @@
         color: var(--dim);
       }
 
+      /* A phone: the bar keeps room for the name of the level. */
+      @media (max-width: 480px) {
+        .bar {
+          gap: 6px;
+        }
+        .bar-title {
+          font-size: 14px;
+        }
+        .bar-figure {
+          font-size: 13px;
+        }
+      }
+
       @media (prefers-reduced-motion: reduce) {
         button {
           transition: none;

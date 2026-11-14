@@ -290,7 +290,7 @@ function changeCampaignLevel(stage: number, level: number, delta: number): void 
 /** A level with the lever and the bridge, so the machine shows everything it can do. */
 const DEMO_TUNING: Tuning = {
   ...defaultTuning,
-  beltSize: 12,
+  beltSize: 14,
   coloredRatio: 0.4,
   maxLaps: 6,
   reversible: true,
