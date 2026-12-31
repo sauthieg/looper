@@ -105,7 +105,8 @@ describe('rate', () => {
     expect(rating).toMatchObject({ winnable: false, fewestPicks: null, difficulty: 1, grade: 'noWin' });
   });
 
-  it('finds levels harder once a block may only ride the belt for a few laps', () => {
+  // Many whole games: a slow machine needs more than the usual few seconds.
+  it('finds levels harder once a block may only ride the belt for a few laps', { timeout: 60_000 }, () => {
     const average = (rules: Partial<Rules>): number => {
       const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
       const total = seeds.reduce(
