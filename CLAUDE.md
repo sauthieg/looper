@@ -3,7 +3,7 @@
 Single-page web puzzle game: sort colored blocks by sending them around a looping conveyor belt.
 Inspired by [Loop Sort](https://play.google.com/store/apps/details?id=com.Garawell.LoopSort), without the truck mechanic.
 
-Status: **PoC, playable, in playtest, with a first campaign.** The full loop works (pick, belt, auto-sort, win/lose) with rough visuals, a set of switchable constraints and a settings panel. Not built yet: solvability guarantee, deploy. The sound has only been checked by rendering it offline (levels, no errors), never by ear. Rules may still change from playtesting. Update this file as decisions become facts.
+Status: **PoC, playable, in playtest, with a first campaign.** The full loop works (pick, belt, auto-sort, win/lose) with rough visuals, a set of switchable constraints and a settings panel. Not built yet: solvability guarantee. The sound has only been checked by rendering it offline (levels, no errors), never by ear. Rules may still change from playtesting. Update this file as decisions become facts.
 
 Implementation plan: `~/.claude/plans/propose-me-an-implementation-stateless-mochi.md` (milestones 1 to 3 done).
 
@@ -177,7 +177,7 @@ Requires Node >= 22.12.
 
 ## Deploy
 
-Static files only, no backend. Deployed as a Docker image, `ghcr.io/sauthieg/looper`, one tag per version. The build also works from a sub-path (Vite `base: './'`). **Not published yet**: there is no remote.
+Static files only, no backend. Deployed as a Docker image, `ghcr.io/sauthieg/looper`, one tag per version. The build also works from a sub-path (Vite `base: './'`). The repository is public: https://github.com/sauthieg/looper.
 
 - `Dockerfile`: a Node stage runs the tests and `npm run build`, so no image exists without passing tests; an unprivileged nginx serves the result on port **8080** (`docker/nginx.conf`: hashed assets are cached for good, everything else is checked at each visit, or players would stay on an old version).
 - `scripts/image.mjs` (`npm run image`) decides the tags. On a clean checkout of a version's tag: that version, and `latest` unless it is a pre-release. Anywhere else: `dev`, which `--push` refuses to publish. Deploy a version by its number, not `latest`.
