@@ -1,11 +1,15 @@
-import { createGame, pick, reverse, switchBridge, tick } from '../core/game';
+import { createGame, pick, tick } from '../core/game';
 import type { GameEvent, GameState, Level } from '../core/types';
 
 /**
- * What the player did, and the simulation step it was done at: a pick, the lever, or the
- * bridge. With the level, enough to replay a game exactly.
+ * A pick, and the simulation step it was made at. With the level, enough to replay a game
+ * exactly: the machine's own moves follow from the level and the steps.
  */
-export type Move = { tick: number } & ({ kind: 'pick'; container: number; count: number } | { kind: 'reverse' } | { kind: 'bridge' });
+export interface Move {
+  tick: number;
+  container: number;
+  count: number;
+}
 
 /** Where a game stands: the steps simulated so far and the picks made on the way. */
 export interface Position {
@@ -31,10 +35,6 @@ export interface Runner {
   restart(): void;
   /** Picks through the game and remembers the move; false if the pick is not allowed. */
   play(container: number, count: number): boolean;
-  /** Reverses the belt and remembers it; false if the level has no lever. */
-  reverse(): boolean;
-  /** Closes or opens the bridge and remembers it; false if that cannot be done now. */
-  switchBridge(): boolean;
   /** Lets time pass, in steps (fractions add up), telling after each whole step what it did. */
   advance(steps: number, each: (events: GameEvent[]) => void): void;
   /** Replays the picks of a position at the steps they were made, and stops where it stopped. */
@@ -63,17 +63,12 @@ export function createRunner(level: Level): Runner {
     moves = [];
   };
 
-  /** Does something to the game and, if it was allowed, remembers it as a move made at this step. */
-  const remember = (move: Move, done: boolean): boolean => {
-    if (done) moves.push(move);
+  /** Picks and, if that was allowed, remembers it as a move made at this step. */
+  const play = (container: number, count: number): boolean => {
+    const done = pick(state, container, count);
+    if (done) moves.push({ tick: state.ticks, container, count });
     return done;
   };
-  const play = (container: number, count: number): boolean =>
-    remember({ tick: state.ticks, kind: 'pick', container, count }, pick(state, container, count));
-  const flip = (): boolean => remember({ tick: state.ticks, kind: 'reverse' }, reverse(state));
-  const bridge = (): boolean => remember({ tick: state.ticks, kind: 'bridge' }, switchBridge(state));
-  const redo = (move: Move): boolean =>
-    move.kind === 'pick' ? play(move.container, move.count) : move.kind === 'reverse' ? flip() : bridge();
 
   return {
     level,
@@ -94,8 +89,6 @@ export function createRunner(level: Level): Runner {
     },
     restart,
     play,
-    reverse: flip,
-    switchBridge: bridge,
     advance(steps, each) {
       alpha += steps;
       while (alpha >= 1) {
@@ -107,7 +100,7 @@ export function createRunner(level: Level): Runner {
       // The simulation is deterministic, so the same picks at the same steps give the same state.
       restart();
       const due = (): void => {
-        for (const move of position.moves) if (move.tick === state.ticks) redo(move);
+        for (const move of position.moves) if (move.tick === state.ticks) play(move.container, move.count);
       };
       while (state.ticks < position.ticks && state.status !== 'outOfLaps') {
         due();

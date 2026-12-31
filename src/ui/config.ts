@@ -30,8 +30,8 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   const panel = el('form', 'config-panel');
   panel.hidden = true;
 
-  const inputs = new Map<string, HTMLInputElement>();
-  const row = (label: string, input: HTMLInputElement, hint?: string): HTMLLabelElement => {
+  const inputs = new Map<string, HTMLInputElement | HTMLSelectElement>();
+  const row = (label: string, input: HTMLInputElement | HTMLSelectElement, hint?: string): HTMLLabelElement => {
     const line = el('label', 'config-row');
     const caption = el('span', 'config-label', label);
     if (hint) caption.append(el('small', '', hint));
@@ -60,11 +60,25 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   panel.append(share);
 
 
+  const names: Record<string, string> = t.choices;
   let group: string = '';
   for (const field of tuningFields) {
     if (field.group !== group) {
       group = field.group;
       panel.append(el('h3', '', t.groups[field.group]));
+    }
+    const text = t.fields[field.key];
+    if (field.kind === 'choice') {
+      // A list of names, each shown by its text.
+      const select = el('select');
+      for (const option of field.options) {
+        const choice = el('option', '', names[option] ?? option);
+        choice.value = option;
+        select.append(choice);
+      }
+      inputs.set(field.key, select);
+      panel.append(row(text.label, select, text.hint));
+      continue;
     }
     const input = el('input');
     if (field.kind === 'toggle') {
@@ -76,7 +90,6 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
       input.step = String(field.step);
     }
     inputs.set(field.key, input);
-    const text = t.fields[field.key];
     panel.append(row(text.label, input, text.hint));
   }
 
@@ -96,7 +109,7 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
       const input = inputs.get(field.key);
       if (!input) continue;
       const value = tuning[field.key];
-      if (typeof value === 'boolean') input.checked = value;
+      if (typeof value === 'boolean' && input instanceof HTMLInputElement) input.checked = value;
       else input.value = String(value);
     }
   };
@@ -132,7 +145,8 @@ export function createConfigPanel(options: ConfigPanelOptions): ConfigPanel {
   panel.addEventListener('submit', (event) => {
     event.preventDefault();
     const values: Record<string, unknown> = {};
-    for (const [key, input] of inputs) values[key] = input.type === 'checkbox' ? input.checked : input.value;
+    for (const [key, input] of inputs)
+      values[key] = input instanceof HTMLInputElement && input.type === 'checkbox' ? input.checked : input.value;
     const chosenSeed = Number(seed.value);
     const message = options.apply(
       mergeTuning(defaultTuning, values),

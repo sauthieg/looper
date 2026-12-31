@@ -1,5 +1,6 @@
 import type { Grade } from './core/bot';
 import type { StageId } from './core/campaign';
+import type { WorldId } from './render/worlds';
 import type { Tuning } from './tuning';
 
 /** Every text the player can read, for one language. */
@@ -15,8 +16,10 @@ export interface Texts {
   defaults: string;
   close: string;
   keys: string;
-  groups: Record<'level' | 'machine' | 'constraints' | 'pace', string>;
+  groups: Record<'level' | 'machine' | 'constraints' | 'pace' | 'looks', string>;
   fields: Record<keyof Tuning, { label: string; hint?: string }>;
+  /** The names of the options of a setting chosen from a list: the worlds. */
+  choices: Record<WorldId, string>;
   stages: Record<StageId, { name: string; intro: string }>;
   grades: Record<Grade, string>;
   /** Home screen. */
@@ -70,8 +73,8 @@ const en: Texts = {
   apply: 'Apply and restart',
   defaults: 'Defaults',
   close: 'Close',
-  keys: 'Keys: R restart, N next level, B previous, F reverse the belt, C close or open the bridge, Space pause, +/- speed',
-  groups: { level: 'Level', machine: 'Machine', constraints: 'Constraints', pace: 'Pace' },
+  keys: 'Keys: R restart, N next level, B previous, Space pause, +/- speed',
+  groups: { level: 'Level', machine: 'Machine', constraints: 'Constraints', pace: 'Pace', looks: 'Looks' },
   fields: {
     colors: { label: 'Colors' },
     capacity: { label: 'Blocks per color' },
@@ -84,8 +87,11 @@ const en: Texts = {
       hint: 'containers expecting colors in a set order; 2 or more to mix colors',
     },
     keyLocks: { label: 'Key locks', hint: 'extra containers hiding blocks, each opened by its own buried key' },
-    reversible: { label: 'Reverse lever', hint: 'tap inside the loop to run the belt the other way' },
-    bridge: { label: 'Bridge', hint: 'tap it to cut the belt into two loops, tap again to join them' },
+    reverseEvery: { label: 'Belt reverses every', hint: 'belt steps, give or take; 0 = never' },
+    bridgeEvery: {
+      label: 'Bridge comes down every',
+      hint: 'belt steps, give or take; it cuts the belt into two loops for a while; 0 = never',
+    },
     maxLaps: { label: 'Max laps', hint: '0 = no limit' },
     beltLimit: { label: 'Max blocks on belt', hint: '0 = as many as cells' },
     hiddenBlocks: { label: 'Hidden blocks', hint: 'a color shows when the block above is removed' },
@@ -93,6 +99,14 @@ const en: Texts = {
     fillOrder: { label: 'Fill in a given order' },
     surpriseEvery: { label: 'Surprise dump every', hint: 'belt steps; 0 = never' },
     ticksPerSecond: { label: 'Belt speed', hint: 'cells per second' },
+    world: { label: 'World', hint: 'the place a level is played in; the game stays the same' },
+  },
+  choices: {
+    studio: 'Studio',
+    tundra: 'Tundra',
+    forge: 'Forge',
+    voyage: 'Voyage',
+    blackout: 'Blackout, in the dark',
   },
   stages: {
     belt: {
@@ -111,7 +125,7 @@ const en: Texts = {
     reverse: {
       name: 'Reverse',
       intro:
-        'The belt can run both ways: tap inside the loop to reverse it, as often as you like. A block goes into the first container that takes it, so the way round matters.',
+        'Now and then the belt reverses by itself. The ring around the wheel in the middle fills up just before it does. A block goes into the first container that takes it, so the way round matters.',
     },
     tighter: {
       name: 'Tighter belt',
@@ -127,7 +141,7 @@ const en: Texts = {
     },
     noRoom: {
       name: 'No room to spare',
-      intro: 'Everything so far, with a single empty container. The lever is back: tap inside the loop.',
+      intro: 'Everything so far, with a single empty container.',
     },
     keys: {
       name: 'Lock and key',
@@ -136,7 +150,7 @@ const en: Texts = {
     bridge: {
       name: 'The bridge',
       intro:
-        'Tap the bridge to cut the belt into two loops, and tap it again to join them. While it is closed, blocks stay in their own loop.',
+        'Now and then the bridge comes down by itself and cuts the belt into two loops, then goes back up. While it is down, blocks stay in their own loop. Its ring fills up before it moves.',
     },
     surprise: {
       name: 'Surprise',
@@ -145,7 +159,7 @@ const en: Texts = {
     sequences: {
       name: 'Sequences',
       intro:
-        'Some containers expect colors in a set order, from the far end to the belt. The bridge is back, to keep the right colors together.',
+        'Some containers expect colors in a set order, from the far end to the belt. The bridge still comes down now and then.',
     },
     order: {
       name: 'Fill order',
@@ -153,7 +167,7 @@ const en: Texts = {
     },
     everything: {
       name: 'Everything',
-      intro: 'Locks, sequences, the fill order, the lever and the bridge, all at once.',
+      intro: 'Locks, sequences, the fill order, a belt that reverses and a bridge that comes down, all at once.',
     },
   },
   grades: {
@@ -215,8 +229,8 @@ const fr: Texts = {
   apply: 'Appliquer et relancer',
   defaults: 'Par défaut',
   close: 'Fermer',
-  keys: 'Touches : R relancer, N niveau suivant, B précédent, F inverser le tapis, C fermer ou ouvrir le pont, Espace pause, +/- vitesse',
-  groups: { level: 'Niveau', machine: 'Machine', constraints: 'Contraintes', pace: 'Rythme' },
+  keys: 'Touches : R relancer, N niveau suivant, B précédent, Espace pause, +/- vitesse',
+  groups: { level: 'Niveau', machine: 'Machine', constraints: 'Contraintes', pace: 'Rythme', looks: 'Apparence' },
   fields: {
     colors: { label: 'Couleurs' },
     capacity: { label: 'Blocs par couleur' },
@@ -232,8 +246,11 @@ const fr: Texts = {
       label: 'Cadenas à clé',
       hint: 'conteneurs supplémentaires cachant des blocs, chacun ouvert par sa propre clé enfouie',
     },
-    reversible: { label: 'Levier d’inversion', hint: 'touchez l’intérieur de la boucle pour faire tourner le tapis dans l’autre sens' },
-    bridge: { label: 'Pont', hint: 'touchez-le pour couper le tapis en deux boucles, touchez-le encore pour les réunir' },
+    reverseEvery: { label: 'Le tapis s’inverse tous les', hint: 'pas de tapis, à peu près ; 0 = jamais' },
+    bridgeEvery: {
+      label: 'Le pont descend tous les',
+      hint: 'pas de tapis, à peu près ; il coupe le tapis en deux boucles un moment ; 0 = jamais',
+    },
     maxLaps: { label: 'Tours maximum', hint: '0 = sans limite' },
     beltLimit: { label: 'Blocs maximum sur le tapis', hint: '0 = autant que de cases' },
     hiddenBlocks: { label: 'Blocs cachés', hint: 'une couleur apparaît quand le bloc du dessus est retiré' },
@@ -241,6 +258,14 @@ const fr: Texts = {
     fillOrder: { label: 'Remplir dans un ordre donné' },
     surpriseEvery: { label: 'Vidage surprise tous les', hint: 'pas de tapis ; 0 = jamais' },
     ticksPerSecond: { label: 'Vitesse du tapis', hint: 'cases par seconde' },
+    world: { label: 'Monde', hint: 'le décor dans lequel se joue un niveau ; le jeu ne change pas' },
+  },
+  choices: {
+    studio: 'Atelier',
+    tundra: 'Toundra',
+    forge: 'Forge',
+    voyage: 'Voyage',
+    blackout: 'Panne, dans le noir',
   },
   stages: {
     belt: {
@@ -259,7 +284,7 @@ const fr: Texts = {
     reverse: {
       name: 'Marche arrière',
       intro:
-        'Le tapis peut tourner dans les deux sens : touchez l’intérieur de la boucle pour l’inverser, aussi souvent que vous voulez. Un bloc entre dans le premier conteneur qui l’accepte : le sens du trajet compte.',
+        'De temps en temps, le tapis s’inverse tout seul. L’anneau autour de la roue du milieu se remplit juste avant. Un bloc entre dans le premier conteneur qui l’accepte : le sens du trajet compte.',
     },
     tighter: {
       name: 'Tapis plus serré',
@@ -275,7 +300,7 @@ const fr: Texts = {
     },
     noRoom: {
       name: 'Plus de place',
-      intro: 'Tout ce qui précède, avec un seul conteneur vide. Le levier est de retour : touchez l’intérieur de la boucle.',
+      intro: 'Tout ce qui précède, avec un seul conteneur vide.',
     },
     keys: {
       name: 'Clé et cadenas',
@@ -284,7 +309,7 @@ const fr: Texts = {
     bridge: {
       name: 'Le pont',
       intro:
-        'Touchez le pont pour couper le tapis en deux boucles, et touchez-le encore pour les réunir. Tant qu’il est fermé, les blocs restent dans leur boucle.',
+        'De temps en temps, le pont descend tout seul et coupe le tapis en deux boucles, puis remonte. Tant qu’il est baissé, les blocs restent dans leur boucle. Son anneau se remplit avant qu’il bouge.',
     },
     surprise: {
       name: 'Surprise',
@@ -293,7 +318,7 @@ const fr: Texts = {
     sequences: {
       name: 'Séquences',
       intro:
-        'Certains conteneurs attendent les couleurs dans un ordre précis, du fond vers le tapis. Le pont est de retour, pour garder ensemble les bonnes couleurs.',
+        'Certains conteneurs attendent les couleurs dans un ordre précis, du fond vers le tapis. Le pont descend toujours de temps en temps.',
     },
     order: {
       name: 'Ordre de remplissage',
@@ -302,7 +327,7 @@ const fr: Texts = {
     },
     everything: {
       name: 'Tout à la fois',
-      intro: 'Cadenas, séquences, ordre de remplissage, levier et pont, tous ensemble.',
+      intro: 'Cadenas, séquences, ordre de remplissage, un tapis qui s’inverse et un pont qui descend, tous ensemble.',
     },
   },
   grades: {

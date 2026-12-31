@@ -1,11 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { fewestPicks, playout, rankByDifficulty, rate } from './bot';
+import { createDemonstrator, playout, rankByDifficulty, rate } from './bot';
+import { createGame } from './game';
 import { generateLevel, type GeneratorParams } from './generator';
+import { ANNOUNCE_STEPS } from './rules';
 import { box, noRules, reservedFor } from './testing';
 import type { ContainerSpec, Level, Rules } from './types';
 
-const level = (containers: ContainerSpec[], rules: Partial<Rules> = {}): Level => ({
-  beltSize: 6,
+const level = (containers: ContainerSpec[], rules: Partial<Rules> = {}, beltSize = 6): Level => ({
+  seed: 0,
+  beltSize,
   rules: { ...noRules, ...rules },
   order: [],
   containers,
@@ -22,7 +25,6 @@ const params: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
-  bridge: false,
 };
 
 describe('playout', () => {
@@ -52,24 +54,43 @@ describe('playout', () => {
   });
 });
 
-describe('the machine controls', () => {
-  it('reverses the belt when that saves picks', () => {
-    // Both blocks belong just behind their container. Clockwise, each lands in a spare container
-    // first and has to be picked again; the other way round, each goes straight home.
-    const containers = [
-      box(2, [0, 1]),
-      box(1, [], { goal: reservedFor(0, 1) }),
-      box(0, [], { goal: reservedFor(1, 1) }),
-      box(3, [], { capacity: 2 }),
-      box(4, [], { capacity: 2 }),
-    ];
-    expect(fewestPicks(level(containers), 8)).toBe(4);
-    expect(fewestPicks(level(containers, { reversible: true }), 8)).toBe(2);
+describe('the machine moving by itself', () => {
+  it('plays levels where the belt reverses and the bridge comes down', () => {
+    const generated = generateLevel(3, { ...params, beltSize: 12 }, { ...noRules, maxLaps: 4, reverseEvery: 40, bridgeEvery: 50 });
+    expect(generated.bridge).not.toBeNull();
+    expect(playout(generated, 'planner', 1)).toEqual(playout(generated, 'planner', 1));
+    expect(rate(generated).winnable).toBe(true);
   });
 
-  it('plays levels with a bridge', () => {
-    const generated = generateLevel(3, { ...params, bridge: true }, { ...noRules, maxLaps: 4 });
-    expect(playout(generated, 'planner', 1).won).toBe(true);
+  it('does not foresee a move of the machine before it is announced', () => {
+    const firstPick = (seed: number, reverseAt: number): number[][] => {
+      const state = createGame(generateLevel(seed, params, { ...noRules, maxLaps: 4 }));
+      state.nextReverse = reverseAt;
+      createDemonstrator(1).play(state);
+      return state.containers.map((c) => c.blocks);
+    };
+    // Just out of sight, a reversal changes nothing to what the player chooses.
+    for (let seed = 1; seed <= 12; seed++) expect(firstPick(seed, ANNOUNCE_STEPS + 1)).toEqual(firstPick(seed, Infinity));
+  });
+
+  it('takes an announced move of the machine into account', () => {
+    // Running on, block 2 goes straight into its container and block 1 into the spare one. Once
+    // the belt reverses, block 1 goes straight home instead, and block 2 into the spare one.
+    const containers = [
+      box(2, [1]),
+      box(1, [], { goal: reservedFor(1, 1) }),
+      box(3, [], { capacity: 2 }),
+      box(5, [2]),
+      box(6, [], { goal: reservedFor(2, 1) }),
+    ];
+    const firstPick = (reverseAt: number): number => {
+      const state = createGame(level(containers, {}, 8));
+      state.nextReverse = reverseAt;
+      createDemonstrator(1).play(state);
+      return state.containers.findIndex((c) => c.leaving.length > 0);
+    };
+    expect(firstPick(Infinity)).toBe(3);
+    expect(firstPick(1)).toBe(0);
   });
 });
 

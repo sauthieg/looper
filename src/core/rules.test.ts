@@ -10,6 +10,7 @@ const key = (number: number): Cargo => ({ kind: 'key', key: number });
 /** A game holding these containers, placed one after the other along an eight-cell belt. */
 const game = (containers: ContainerSpec[], rules: Partial<Rules> = {}, order: number[] = []): GameState =>
   createGame({
+    seed: 0,
     beltSize: 8,
     rules: { ...noRules, ...rules },
     order,

@@ -1,5 +1,6 @@
 import { createRunner, type Runner } from './app/runner';
 import { readPosition } from './app/share';
+import { tensionOf } from './app/tension';
 import { createSound } from './audio/sound';
 import { createDemonstrator, rate, type Demonstrator, type Rating } from './core/bot';
 import {
@@ -20,23 +21,16 @@ import { stageLevels } from './core/campaign.levels';
 import { canPick } from './core/game';
 import { generateLevel, TooManyContainers, type GeneratorParams } from './core/generator';
 import { sampleLevels } from './core/levels/sample';
-import { beltCapacity, freeCells, isComplete, isLost, travelLimit } from './core/rules';
+import { beltCapacity, freeCells, isComplete, isLost, nextMachineEvent, travelLimit } from './core/rules';
 import type { GameEvent, Level, Rules } from './core/types';
 import { t } from './i18n';
 import { attachPointer } from './input/pointer';
 import { createSurface } from './render/canvas';
 import { draw } from './render/draw';
 import { createFx } from './render/fx';
-import {
-  computeLayout,
-  hitContainerBlock,
-  hitControl,
-  type BlockHit,
-  type Control,
-  type Layout,
-  type Point,
-} from './render/layout';
-import { colorOf, PALETTE, SIGNAL, tintOf, WARNING } from './render/shapes';
+import { computeLayout, hitContainerBlock, type BlockHit, type Layout, type Point } from './render/layout';
+import { colorOf, MACHINE, PALETTE, SIGNAL, tintOf, WARNING } from './render/shapes';
+import { worldNamed, WORLDS, worldOfStage, worldOrDefault, type World } from './render/worlds';
 import { loadSave, loadSettings, saveSettings, writeSave } from './storage/storage';
 import { defaultTuning, mergeTuning, tuningFields, type Tuning } from './tuning';
 import { createConfigPanel } from './ui/config';
@@ -55,8 +49,6 @@ const WIN_SCREEN_DELAY_MS = 1700;
 const LOSS_SCREEN_DELAY_MS = 900;
 /** How many seeds in a row may be stepped over when looking for a winnable free-play level. */
 const SKIP_LIMIT = 25;
-/** The light of the room, one per key the music plays in. */
-const ACCENTS = ['#7c6cff', '#22d3ee', '#ff7ac3', '#35d07f', '#ffb347', '#ff6b6b', '#3d8bff', '#b98cff'];
 
 const canvas = document.querySelector<HTMLCanvasElement>('#game');
 if (!canvas) throw new Error('Missing #game canvas');
@@ -73,6 +65,11 @@ const save = loadSave();
 const sound = createSound(save.muted, save.music);
 /** `?unlock` opens every level, for testing. */
 const everythingOpen = params.has('unlock');
+/**
+ * `?world=voyage` and the like play everything in that world, the campaign and the home screen
+ * included, to try it. Read once: the address is rewritten as levels change.
+ */
+const askedWorld = worldNamed(params.get('world'));
 
 /**
  * The campaign level being played; free play, any level with settings chosen in the panel; or
@@ -93,7 +90,8 @@ const rulesOf = (settings: Tuning): Rules => ({
   beltLimit: settings.beltLimit,
   fillOrder: settings.fillOrder,
   surpriseEvery: settings.surpriseEvery,
-  reversible: settings.reversible,
+  reverseEvery: settings.reverseEvery,
+  bridgeEvery: settings.bridgeEvery,
 });
 /** The level shape the settings ask for: the hidden share only counts when hidden blocks are switched on. */
 const shapeOf = (settings: Tuning): GeneratorParams => ({
@@ -123,25 +121,27 @@ let runner: Runner = createRunner(generate(1, defaultTuning));
 let speed = 1;
 let paused = false;
 let hoverPoint: Point | null = null;
-/** Last pick or control that was not allowed, flashed for a moment so the tap is not silently ignored. */
+/** Last pick that was not allowed, flashed for a moment so the tap is not silently ignored. */
 let refused: { hit: BlockHit; until: number } | null = null;
-let refusedControl: { control: Control; until: number } | null = null;
 const fx = createFx();
 /** How far the belt has run, in cells, counting backwards while reversed: it moves the treads. */
 let travel = 0;
 /** When the music last hit a beat, and when each reading head last played a block. */
 let beatAt = -Infinity;
 const headsAt = [-Infinity, -Infinity];
-/** The key the music plays in, and with it the color of the room: one per stage. */
+/** The key the music plays in: one per stage. */
 let mood = 0;
+/** Where the level is played. */
+let world: World = worldOrDefault(null);
 /** Whether the end of the game has had its flourish, and when its end screen is due. */
 let outcomeMarked = false;
 let endScreenAt: number | null = null;
 let endScreenShown = false;
 
-function begin(level: Level, levelMood: number): void {
+function begin(level: Level, levelMood: number, levelWorld: World): void {
   runner = createRunner(level);
   mood = levelMood;
+  world = askedWorld ?? levelWorld;
   sound.setMood(mood);
   resetShell();
 }
@@ -154,8 +154,8 @@ function restart(): void {
 
 function resetShell(): void {
   fx.clear();
+  tensionNow = 0;
   refused = null;
-  refusedControl = null;
   paused = false;
   outcomeMarked = false;
   endScreenAt = null;
@@ -186,7 +186,7 @@ function playCampaign(stage: number, level: number): void {
   sample = null;
   rating = null;
   setAddress(null);
-  begin(generate(seed, tuning), stage);
+  begin(generate(seed, tuning), stage, worldOfStage(entered.id));
 
   // The first level of a stage opens on what the stage introduces.
   const text = t.stages[entered.id];
@@ -253,7 +253,7 @@ function playFree(): void {
     level = freeLevel();
   }
   rating = rate(level);
-  begin(level, Math.abs(seed));
+  begin(level, Math.abs(seed), worldOrDefault(tuning.world));
   screens.hide();
 }
 
@@ -287,14 +287,14 @@ function changeCampaignLevel(stage: number, level: number, delta: number): void 
 // The demonstration behind the home screen
 // ---------------------------------------------------------------------------------------------
 
-/** A level with the lever and the bridge, so the machine shows everything it can do. */
+/** A level where the belt reverses and the bridge comes down, so the machine shows everything it can do. */
 const DEMO_TUNING: Tuning = {
   ...defaultTuning,
   beltSize: 14,
   coloredRatio: 0.4,
   maxLaps: 6,
-  reversible: true,
-  bridge: true,
+  reverseEvery: 45,
+  bridgeEvery: 60,
 };
 /** It plays a little slower than a level does, and rests a moment between two levels. */
 const DEMO_PACE = 0.85;
@@ -307,7 +307,8 @@ let demoOverAt: number | null = null;
 function playDemo(): void {
   mode = { kind: 'demo' };
   demoSeed++;
-  begin(generate(demoSeed, DEMO_TUNING), demoSeed);
+  // Each level of the demonstration goes to another world.
+  begin(generate(demoSeed, DEMO_TUNING), demoSeed, WORLDS[demoSeed % WORLDS.length] ?? world);
   demo = { player: createDemonstrator(demoSeed), still: 0, containers: '' };
   demoOverAt = null;
 }
@@ -323,11 +324,8 @@ function demonstrate(): void {
   const riding = state.belt.some((item) => item !== null);
   if (entering || demo.still <= (riding ? state.belt.length : 3)) return;
 
-  const { direction, split } = state;
   demo.player.play(state);
   demo.still = 0;
-  if (state.direction !== direction) flourishLever();
-  if (state.split !== split) flourishBridge();
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -455,27 +453,6 @@ const layoutNow = (): Layout => computeLayout(viewport, runner.level, BAR_HEIGHT
 /** Whether the player is the one playing, and may play now. */
 const playable = (): boolean => !busy() && mode.kind !== 'demo' && runner.state.status === 'playing';
 
-/** The control of this level under a point: the lever only where there is one, the bridge likewise. */
-function controlAt(layout: Layout, point: Point): Control | null {
-  const control = hitControl(layout, point);
-  if (control === 'lever') return runner.state.rules.reversible ? control : null;
-  return control;
-}
-
-function useControl(control: Control): void {
-  const done = control === 'lever' ? runner.reverse() : runner.switchBridge();
-  if (!done) {
-    sound.play('refuse');
-    refusedControl = { control, until: performance.now() + REFUSAL_FLASH_MS };
-  } else if (control === 'lever') {
-    sound.play('reverse');
-    flourishLever();
-  } else {
-    sound.play(runner.state.split ? 'bridgeClose' : 'bridgeOpen');
-    flourishBridge();
-  }
-}
-
 attachPointer(canvas, {
   onTap(point) {
     if (!playable()) return;
@@ -490,10 +467,7 @@ attachPointer(canvas, {
         sound.play('refuse');
         refused = { hit, until: performance.now() + REFUSAL_FLASH_MS };
       }
-      return;
     }
-    const control = controlAt(layout, point);
-    if (control) useControl(control);
   },
   onHover(point) {
     hoverPoint = point;
@@ -513,12 +487,6 @@ window.addEventListener('keydown', (event) => {
       return step(1);
     case 'b':
       return step(-1);
-    case 'f':
-      if (playable() && runner.state.rules.reversible) useControl('lever');
-      return;
-    case 'c':
-      if (playable() && runner.state.bridge) useControl('bridge');
-      return;
     case ' ':
       paused = !paused;
       return;
@@ -542,15 +510,15 @@ const audible = (): boolean => mode.kind !== 'demo';
 function flourishLever(): void {
   const { loop, blockSize } = layoutNow();
   fx.whirl();
-  fx.ring(loop.x + loop.w / 2, loop.y + loop.h / 2, SIGNAL, blockSize, Math.max(loop.w, loop.h) * 0.62, 0.55, 4);
+  fx.ring(loop.x + loop.w / 2, loop.y + loop.h / 2, MACHINE, blockSize, Math.max(loop.w, loop.h) * 0.62, 0.55, 4);
   fx.jolt(3);
 }
 
 function flourishBridge(): void {
   const { bridge, blockSize } = layoutNow();
   if (!bridge) return;
-  for (const junction of bridge.junctions) fx.sparks(junction.x, junction.y, SIGNAL, 14, 220);
-  fx.ring(bridge.center.x, bridge.center.y, SIGNAL, blockSize * 0.5, blockSize * 3, 0.45, 3);
+  for (const junction of bridge.junctions) fx.sparks(junction.x, junction.y, MACHINE, 14, 220);
+  fx.ring(bridge.center.x, bridge.center.y, MACHINE, blockSize * 0.5, blockSize * 3, 0.45, 3);
   fx.jolt(5);
 }
 
@@ -560,6 +528,17 @@ function react(events: GameEvent[], stepSeconds: number): void {
   const layout = layoutNow();
   const { slotSize } = layout;
   for (const event of events) {
+    // The machine's own moves: the same flourishes and sounds as when the player made them.
+    if (event.kind === 'reversed') {
+      flourishLever();
+      if (audible()) sound.play('reverse');
+      continue;
+    }
+    if (event.kind === 'bridgeDown' || event.kind === 'bridgeUp') {
+      flourishBridge();
+      if (audible()) sound.play(event.kind === 'bridgeDown' ? 'bridgeClose' : 'bridgeOpen');
+      continue;
+    }
     const container = runner.state.containers[event.container];
     if (!container) continue;
     const near = layout.containerBlock(container, container.capacity - 1);
@@ -695,8 +674,11 @@ function afterStep(events: GameEvent[], nth: number, stepSeconds: number): void 
     headsAt[head] = now;
     return [{ color: item.kind === 'block' ? item.color : -1, head }];
   });
+  tensionNow = tensionOf(state);
   if (!audible()) return;
   const limit = travelLimit(state);
+  const coming = nextMachineEvent(state);
+  const moved = events.some((event) => event.kind === 'reversed' || event.kind === 'bridgeDown' || event.kind === 'bridgeUp');
   sound.step({
     index: state.ticks,
     seconds: stepSeconds,
@@ -704,8 +686,17 @@ function afterStep(events: GameEvent[], nth: number, stepSeconds: number): void 
     alarm: limit > 0 && state.belt.some((item) => item?.kind === 'block' && limit - item.travelled <= state.belt.length),
     notes,
     delay: nth * stepSeconds,
+    tension: tensionNow,
+    // The music builds up to a machine event from the moment it is announced, and lands on the
+    // step the machine moves: 0, said outright, since the next move may already be announced.
+    eventIn: moved ? 0 : coming?.announced ? coming.steps : null,
   });
 }
+
+/** The tension of the game after its last step, and what the screen shows of it. */
+let tensionNow = 0;
+let tensionShown = 0;
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let last = performance.now();
 let cursor = '';
@@ -724,6 +715,8 @@ function frame(now: number): void {
     if (runner.state.status === 'playing') travel += elapsed * pace * direction;
   }
   fx.update(elapsed, runner.state.direction, runner.state.split);
+  // What the screen shows of the tension follows the game without jumping.
+  tensionShown += (tensionNow - tensionShown) * Math.min(1, elapsed * 2.5);
 
   const { state } = runner;
   if (state.status !== 'playing' && !outcomeMarked) {
@@ -744,16 +737,14 @@ function frame(now: number): void {
   }
 
   if (refused && now >= refused.until) refused = null;
-  if (refusedControl && now >= refusedControl.until) refusedControl = null;
 
   const layout = layoutNow();
   const pointed = hoverPoint && playable() ? hoverPoint : null;
   const hover = refused?.hit ?? (pointed ? hitContainerBlock(layout, state.containers, pointed) : null);
   const hovered = hover ? state.containers[hover.container] : undefined;
   const hoverLegal = !!hover && !!hovered && canPick(state, hover.container, hovered.blocks.length - hover.index);
-  const control = pointed && !hover ? controlAt(layout, pointed) : null;
 
-  const wanted = (hover && hoverLegal) || control ? 'pointer' : 'default';
+  const wanted = hover && hoverLegal ? 'pointer' : 'default';
   if (wanted !== cursor) {
     cursor = wanted;
     if (canvas) canvas.style.cursor = wanted;
@@ -767,15 +758,18 @@ function frame(now: number): void {
     alpha: runner.alpha,
     hover,
     hoverLegal,
-    control,
-    refusedControl: refusedControl?.control ?? null,
     fx,
     top: BAR_HEIGHT,
     time: now,
     travel,
     beat: Math.exp(-Math.max(now - beatAt, 0) / 170),
     spectrum: running && audible() ? sound.spectrum() : null,
-    accent: ACCENTS[mood % ACCENTS.length] ?? SIGNAL,
+    accent: world.accent,
+    backdrop: world.backdrop,
+    dark: world.dark,
+    tension: tensionShown,
+    elapsed,
+    still: reducedMotion.matches,
     heads: headCells().map((cell, head) => ({ cell, lit: Math.exp(-Math.max(now - (headsAt[head] ?? -Infinity), 0) / 220) })),
   });
   updateBar();
@@ -818,9 +812,9 @@ function updateBar(): void {
 // - a level or a setting (`?seed=`, `?colors=`, a share link): free play, replaying a shared position;
 // - `?stage=2&level=3`: that campaign level;
 // - nothing: the home screen, over the machine playing by itself.
-const asksForFreePlay = ['seed', 'sample', 'at', ...tuningFields.map((field) => field.key)].some((key) =>
-  params.has(key),
-);
+// The world is a matter of looks: `?world=` alone does not leave the home screen or the campaign.
+const settingKeys = tuningFields.map((field) => field.key).filter((key) => key !== 'world');
+const asksForFreePlay = ['seed', 'sample', 'at', ...settingKeys].some((key) => params.has(key));
 const stageParam = intParam('stage');
 
 if (asksForFreePlay) {

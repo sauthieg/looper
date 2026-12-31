@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { canPick, createGame, pick, reverse, switchBridge, tick } from './game';
+import { canPick, createGame, pick, tick } from './game';
+import { ANNOUNCE_STEPS, bridgeDownSteps, nextMachineEvent, upcomingBridge, upcomingReverse } from './rules';
 import { box, noRules, reservedFor } from './testing';
 import type { Color, ContainerSpec, GameState, Level, Rules } from './types';
 
@@ -8,7 +9,7 @@ const level = (
   beltSize = 6,
   rules: Partial<Rules> = {},
   order: number[] = [],
-): Level => ({ beltSize, rules: { ...noRules, ...rules }, order, containers, bridge: null });
+): Level => ({ seed: 0, beltSize, rules: { ...noRules, ...rules }, order, containers, bridge: null });
 
 /** The belt as colors, keys showing as 'key'. */
 const colors = (state: GameState): (Color | 'key' | null)[] =>
@@ -24,6 +25,16 @@ const place = (state: GameState, cell: number, color: Color, travelled = 1): voi
 
 const ticks = (state: GameState, count: number): void => {
   for (let i = 0; i < count; i++) tick(state);
+};
+
+/** Turns the belt the other way at once, as the machine does when a reversal is due. */
+const reverse = (state: GameState): void => {
+  state.direction = state.direction > 0 ? -1 : 1;
+};
+
+/** Lowers or raises the bridge at once, as the machine does when that is due. */
+const switchBridge = (state: GameState): void => {
+  state.split = !state.split;
 };
 
 describe('pick', () => {
@@ -261,23 +272,11 @@ describe('optional rules', () => {
   });
 });
 
-describe('reverse', () => {
-  const reversible = (containers: ContainerSpec[], beltSize = 6): GameState =>
-    createGame(level(containers, beltSize, { reversible: true }));
-
-  it('needs the lever, and is not a pick', () => {
-    const fixed = createGame(level([box(0, [0, 1])]));
-    expect(reverse(fixed)).toBe(false);
-    expect(fixed.direction).toBe(1);
-
-    const state = reversible([box(0, [0, 1])]);
-    expect(reverse(state)).toBe(true);
-    expect(state.direction).toBe(-1);
-    expect(state.picks).toBe(0);
-  });
+describe('a reversed belt', () => {
+  const onBelt = (containers: ContainerSpec[], beltSize = 6): GameState => createGame(level(containers, beltSize));
 
   it('makes the blocks on the belt turn back', () => {
-    const state = reversible([box(0, [9, 8])]);
+    const state = onBelt([box(0, [9, 8])]);
     place(state, 2, 5);
     tick(state);
     expect(colors(state)).toEqual([null, null, null, 5, null, null]);
@@ -288,7 +287,7 @@ describe('reverse', () => {
 
   it('sends a pick the short way round to a container just behind', () => {
     // Clockwise, the block would meet the empty container first; the other way it finds its own color.
-    const state = reversible([box(1, [7, 1]), box(3, [], { capacity: 2 }), box(5, [1], { capacity: 2 })]);
+    const state = onBelt([box(1, [7, 1]), box(3, [], { capacity: 2 }), box(5, [1], { capacity: 2 })]);
     reverse(state);
     pick(state, 0, 1);
     ticks(state, 4);
@@ -297,7 +296,7 @@ describe('reverse', () => {
   });
 
   it('holds back the block arriving from the new side while a group leaves', () => {
-    const state = reversible([box(2, [9, 1, 1])]);
+    const state = onBelt([box(2, [9, 1, 1])]);
     place(state, 3, 7);
     reverse(state);
     pick(state, 0, 2);
@@ -310,7 +309,7 @@ describe('reverse', () => {
   });
 
   it('keeps counting the cells travelled, whichever way they go', () => {
-    const state = createGame(level([box(0, [9, 8])], 4, { reversible: true, maxLaps: 1 }));
+    const state = createGame(level([box(0, [9, 8])], 4, { maxLaps: 1 }));
     place(state, 1, 5);
     ticks(state, 2);
     reverse(state);
@@ -323,18 +322,6 @@ describe('the bridge', () => {
   /** Eight cells; closed, the bridge makes two loops: cells 4 to 7, and cells 0 to 3. */
   const bridged = (containers: ContainerSpec[], rules: Partial<Rules> = {}): GameState =>
     createGame({ ...level(containers, 8, rules), bridge: [3, 7] });
-
-  it('needs a bridge, and is not a pick', () => {
-    const plain = createGame(level([box(0, [0, 1])]));
-    expect(switchBridge(plain)).toBe(false);
-
-    const state = bridged([box(0, [0, 1])]);
-    expect(switchBridge(state)).toBe(true);
-    expect(state.split).toBe(true);
-    expect(state.picks).toBe(0);
-    switchBridge(state);
-    expect(state.split).toBe(false);
-  });
 
   it('keeps each block in its own loop while closed', () => {
     const state = bridged([box(0, [9, 8])]);
@@ -370,7 +357,7 @@ describe('the bridge', () => {
   });
 
   it('runs both loops the other way when the belt is reversed', () => {
-    const state = bridged([box(0, [9, 8])], { reversible: true });
+    const state = bridged([box(0, [9, 8])]);
     place(state, 0, 1);
     place(state, 4, 2);
     switchBridge(state);
@@ -408,16 +395,111 @@ describe('the bridge', () => {
     expect(canPick(state, 0, 3)).toBe(false);
     expect(canPick(state, 0, 2)).toBe(true);
   });
+});
 
-  it('cannot be closed while picked blocks are still entering the belt', () => {
-    const state = bridged([box(0, [9, 1, 1, 1], { capacity: 4 })]);
+describe('the machine moving by itself', () => {
+  /** Eight cells with a bridge, a few blocks to pick, and the machine moving about every `every` steps. */
+  const machine = (rules: Partial<Rules>, seed = 3): Level => ({
+    ...level([box(0, [9, 1, 1, 1], { capacity: 4 }), box(4, [], { capacity: 4 })], 8, { maxLaps: 0, ...rules }),
+    seed,
+    bridge: [3, 7],
+  });
+  /** Runs a game for a number of steps, picking one block whenever it can, and lists what the machine did. */
+  const run = (lvl: Level, steps: number): string[] => {
+    const state = createGame(lvl);
+    const seen: string[] = [];
+    for (let i = 0; i < steps; i++) {
+      if (i % 9 === 0) pick(state, 0, 1);
+      for (const event of tick(state)) {
+        if (event.kind === 'reversed' || event.kind === 'bridgeDown' || event.kind === 'bridgeUp') {
+          seen.push(`${state.ticks}:${event.kind}`);
+        }
+      }
+    }
+    return seen;
+  };
+
+  it('does nothing when the rules do not ask for it', () => {
+    const state = createGame(machine({}));
+    expect(nextMachineEvent(state)).toBeNull();
+    expect(run(machine({}), 300)).toEqual([]);
+  });
+
+  it('moves at the same steps for the same level and picks, at other steps for another seed', () => {
+    const rules = { reverseEvery: 30, bridgeEvery: 40 };
+    const once = run(machine(rules), 400);
+    expect(once.some((event) => event.endsWith('reversed'))).toBe(true);
+    expect(once.some((event) => event.endsWith('bridgeDown'))).toBe(true);
+    expect(run(machine(rules), 400)).toEqual(once);
+    expect(run(machine(rules, 4), 400)).not.toEqual(once);
+  });
+
+  it('spaces its reversals between 0.7 and 1.3 times what the rule asks', () => {
+    const steps = run(machine({ reverseEvery: 40 }), 2000).map((event) => Number(event.split(':')[0]));
+    const gaps = steps.map((at, i) => at - (steps[i - 1] ?? 0));
+    expect(gaps.length).toBeGreaterThan(30);
+    for (const gap of gaps) {
+      expect(gap).toBeGreaterThanOrEqual(28);
+      expect(gap).toBeLessThanOrEqual(52);
+    }
+  });
+
+  it('announces its next move a few steps ahead, then makes it', () => {
+    const state = createGame(machine({ reverseEvery: 30 }));
+    const due = state.nextReverse;
+    expect(upcomingReverse(state)).toEqual({ move: 'reverse', steps: due, announced: due <= ANNOUNCE_STEPS });
+    ticks(state, due - ANNOUNCE_STEPS);
+    expect(nextMachineEvent(state)).toEqual({ move: 'reverse', steps: ANNOUNCE_STEPS, announced: true });
+    ticks(state, ANNOUNCE_STEPS - 1);
+    expect(state.direction).toBe(1);
+    expect(tick(state)).toContainEqual({ kind: 'reversed' });
+    expect(state.direction).toBe(-1);
+  });
+
+  it('waits for picked blocks to finish entering before lowering the bridge', () => {
+    const state = createGame(machine({ bridgeEvery: 20 }));
+    ticks(state, state.nextBridge - 2);
     pick(state, 0, 3);
-    tick(state);
-    expect(switchBridge(state)).toBe(false);
     ticks(state, 2);
-    expect(switchBridge(state)).toBe(true);
-    // Opening it again is always allowed.
-    pick(state, 0, 1);
-    expect(switchBridge(state)).toBe(true);
+    // Due now, but blocks are still entering: it waits, and says it is about to come down.
+    expect(state.split).toBe(false);
+    expect(state.containers[0]?.leaving.length).toBeGreaterThan(0);
+    expect(upcomingBridge(state)).toMatchObject({ move: 'bridgeDown', steps: 1 });
+    // It comes down in the very step the last of them gets onto the belt.
+    while (!state.split) {
+      expect(state.containers[0]?.leaving.length).toBeGreaterThan(0);
+      tick(state);
+    }
+    expect(state.containers[0]?.leaving).toEqual([]);
+  });
+
+  it('raises the bridge again after a while, and lowers it again later', () => {
+    const state = createGame(machine({ bridgeEvery: 20 }));
+    ticks(state, state.nextBridge);
+    expect(state.split).toBe(true);
+    expect(upcomingBridge(state)).toMatchObject({ move: 'bridgeUp', steps: bridgeDownSteps(state) });
+    ticks(state, bridgeDownSteps(state) - 1);
+    expect(state.split).toBe(true);
+    expect(tick(state)).toContainEqual({ kind: 'bridgeUp' });
+    expect(state.split).toBe(false);
+    expect(upcomingBridge(state)?.move).toBe('bridgeDown');
+  });
+
+  it('never moves once the game is over', () => {
+    // Already sorted: the game is won from the start, and the machine stays still.
+    const won = createGame({ ...level([box(0, [1, 1])], 8, { reverseEvery: 5, bridgeEvery: 5 }), bridge: [3, 7] });
+    expect(won.status).toBe('won');
+    expect(nextMachineEvent(won)).toBeNull();
+    for (let i = 0; i < 30; i++) expect(tick(won)).toEqual([]);
+    expect(won.direction).toBe(1);
+    expect(won.split).toBe(false);
+  });
+
+  it('can be copied with the rest of the game', () => {
+    const state = createGame(machine({ reverseEvery: 30, bridgeEvery: 40 }));
+    const copy = structuredClone(state);
+    ticks(state, 200);
+    ticks(copy, 200);
+    expect(copy).toEqual(state);
   });
 });

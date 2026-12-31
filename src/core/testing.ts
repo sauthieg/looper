@@ -6,7 +6,8 @@ export const noRules: Rules = {
   beltLimit: 0,
   fillOrder: false,
   surpriseEvery: 0,
-  reversible: false,
+  reverseEvery: 0,
+  bridgeEvery: 0,
 };
 
 /**

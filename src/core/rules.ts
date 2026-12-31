@@ -182,12 +182,15 @@ export function travelLimit(state: GameState): number {
 
 export const isLost = (status: Status): boolean => status === 'jammed' || status === 'outOfLaps';
 
+/** Whether the board, as it is, wins: nothing riding, every container where it should end. */
+export const isSolved = (state: GameState): boolean => circulating(state).length === 0 && state.containers.every(isSettled);
+
 /** Where the game stands, from what is on the board. Running out of laps is final and decided elsewhere. */
 export function evaluateStatus(state: GameState): Status {
   if (state.status === 'outOfLaps') return 'outOfLaps';
 
   const items = circulating(state);
-  if (items.length === 0 && state.containers.every(isSettled)) return 'won';
+  if (isSolved(state)) return 'won';
 
   const pickable = state.containers.some((container) => !isLocked(container) && container.blocks.length > 0);
   if (freeCells(state) >= 1 && pickable) return 'playing';
@@ -195,4 +198,53 @@ export function evaluateStatus(state: GameState): Status {
   // No pick is possible: the game only goes on if something can still be sorted.
   const sortable = items.some((item) => state.containers.some((container) => wouldTake(state, container, item)));
   return sortable ? 'playing' : 'jammed';
+}
+
+// ---------------------------------------------------------------------------------------------
+// The machine's own moves
+// ---------------------------------------------------------------------------------------------
+
+/**
+ * How many steps ahead the player is told the machine is about to move: about a lap of a
+ * typical belt, time enough to hold back a pick or to make one.
+ */
+export const ANNOUNCE_STEPS = 12;
+
+/** How long the bridge stays down, in laps of the whole belt: a block caught in the wrong loop still survives a lap limit of 4. */
+const BRIDGE_DOWN_LAPS = 1.5;
+
+/** Steps the bridge stays down once it has come down. */
+export const bridgeDownSteps = (state: GameState): number => Math.max(1, Math.round(BRIDGE_DOWN_LAPS * state.belt.length));
+
+/** What the machine does by itself: reverse the belt, lower the bridge, raise it again. */
+export type MachineMove = 'reverse' | 'bridgeDown' | 'bridgeUp';
+
+export interface Upcoming {
+  move: MachineMove;
+  /** Steps until it happens: 1 means during the next step. A bridge kept waiting by entering blocks stays at 1. */
+  steps: number;
+  /** Whether the player is told about it yet. */
+  announced: boolean;
+}
+
+const upcoming = (state: GameState, move: MachineMove, at: number): Upcoming | null => {
+  if (state.status !== 'playing' || !Number.isFinite(at)) return null;
+  const steps = Math.max(at - state.ticks, 1);
+  return { move, steps, announced: steps <= ANNOUNCE_STEPS };
+};
+
+/** When the belt next reverses by itself; null if it never does. */
+export const upcomingReverse = (state: GameState): Upcoming | null => upcoming(state, 'reverse', state.nextReverse);
+
+/** When the bridge next comes down, or goes back up while it is down; null if it never moves. */
+export const upcomingBridge = (state: GameState): Upcoming | null =>
+  state.bridge ? upcoming(state, state.split ? 'bridgeUp' : 'bridgeDown', state.nextBridge) : null;
+
+/**
+ * The machine's next move, whether announced yet or not, and in how many steps: for the screen,
+ * the music and the automatic players. Null when it has nothing more to do.
+ */
+export function nextMachineEvent(state: GameState): Upcoming | null {
+  const both = [upcomingReverse(state), upcomingBridge(state)].filter((event): event is Upcoming => event !== null);
+  return both.reduce<Upcoming | null>((soonest, event) => (soonest && soonest.steps <= event.steps ? soonest : event), null);
 }

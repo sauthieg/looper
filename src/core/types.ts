@@ -49,8 +49,13 @@ export interface Rules {
   fillOrder: boolean;
   /** Every this many ticks, a filled container is dumped back onto the belt; 0 for never. */
   surpriseEvery: number;
-  /** The player may reverse the belt at any time, as often as wanted. */
-  reversible: boolean;
+  /** About every this many belt steps, the belt reverses by itself; 0 for never. */
+  reverseEvery: number;
+  /**
+   * About this many belt steps after it last went up, the bridge comes down by itself, cutting
+   * the belt in two, then goes back up a little later; 0 for never. The level needs a bridge.
+   */
+  bridgeEvery: number;
 }
 
 /**
@@ -61,13 +66,15 @@ export interface Rules {
 export type Bridge = [number, number];
 
 export interface Level {
+  /** The seed the level was generated from, 0 for one written by hand: it also times the machine's events. */
+  seed: number;
   /** Number of cells around the belt, which is also how many items it can hold. */
   beltSize: number;
   rules: Rules;
   /** Indices of the containers to fill first, in order, when `rules.fillOrder` is on. */
   order: number[];
   containers: ContainerSpec[];
-  /** The bridge the player may close and open at will; null without one. */
+  /** The bridge the machine lowers and raises by itself; null without one. */
   bridge: Bridge | null;
 }
 
@@ -88,6 +95,15 @@ export interface GameState {
   ticks: number;
   /** Tick at which the next surprise dump is due. */
   nextSurprise: number;
+  /** Tick at which the belt next reverses by itself; Infinity for never. */
+  nextReverse: number;
+  /**
+   * Tick at which the bridge next moves: comes down while it is up, goes back up while it is
+   * down; Infinity for never. Coming down waits for picked blocks to finish entering the belt.
+   */
+  nextBridge: number;
+  /** State of the seeded generator that spaces the machine's events: a plain number, so the game can be copied. */
+  chance: number;
   picks: number;
   nextId: number;
   status: Status;
@@ -100,4 +116,8 @@ export type GameEvent =
   | { kind: 'completed'; container: number }
   | { kind: 'unlocked'; container: number }
   /** A filled container was emptied back onto the belt by a surprise dump. */
-  | { kind: 'dumped'; container: number };
+  | { kind: 'dumped'; container: number }
+  /** The machine's own moves: the belt changed direction, the bridge came down or went up. */
+  | { kind: 'reversed' }
+  | { kind: 'bridgeDown' }
+  | { kind: 'bridgeUp' };

@@ -1,4 +1,4 @@
-import { fewestPicks, rate, type Rating } from './bot';
+import { rate, type Rating } from './bot';
 import { generateLevel, type GeneratorParams } from './generator';
 import type { Level, Rules } from './types';
 
@@ -29,31 +29,12 @@ export interface Stage {
    * the generator, so a stage built on reserved containers has to ask for them.
    */
   minReserved: number;
-  /**
-   * The control this stage introduces. Its levels are then only those where an automatic
-   * player wins in fewer picks with that control than without, or cannot win without it.
-   */
-  needs?: Control;
-}
-
-/** One of the machine's controls: the lever that reverses the belt, the bridge that cuts it in two. */
-type Control = 'lever' | 'bridge';
-
-/** Games the planner plays, with and without a control, to tell whether the control pays. */
-const GAMES_TO_COMPARE = 6;
-
-function controlPays(level: Level, control: Control): boolean {
-  const without: Level =
-    control === 'lever' ? { ...level, rules: { ...level.rules, reversible: false } } : { ...level, bridge: null };
-  const withIt = fewestPicks(level, GAMES_TO_COMPARE);
-  const withoutIt = fewestPicks(without, GAMES_TO_COMPARE);
-  return withIt !== null && (withoutIt === null || withIt < withoutIt);
 }
 
 /** Whether a generated level actually shows what its stage is about. */
 export function fitsStage(stage: Stage, level: Level): boolean {
   const reserved = level.containers.filter((c) => c.goal !== null && c.goal.every((color) => color === c.goal?.[0]));
-  return reserved.length >= stage.minReserved && (stage.needs === undefined || controlPays(level, stage.needs));
+  return reserved.length >= stage.minReserved;
 }
 
 const shape: GeneratorParams = {
@@ -66,7 +47,6 @@ const shape: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
-  bridge: false,
 };
 
 const free: Rules = {
@@ -74,8 +54,22 @@ const free: Rules = {
   beltLimit: 0,
   fillOrder: false,
   surpriseEvery: 0,
-  reversible: false,
+  reverseEvery: 0,
+  bridgeEvery: 0,
 };
+
+// How often the machine moves by itself, in belt steps, in the stages where it does. Chosen by
+// rating 30 to 40 seeds per stage with the automatic players for several values: each makes its
+// stage harder while every seed, or nearly, stays winnable. A stage that was already the hardest
+// around (a single empty container) gets none: reversals only made it harder still.
+/** Reverse: difficulty 0.33 without reversals, 0.37 at 30 steps, all 34 seeds still winnable. */
+const REVERSE_EVERY = 30;
+/** The bridge: 0.31 without, 0.44 at 30 steps, all 40 still winnable. */
+const BRIDGE_EVERY = 30;
+/** Sequences: 0.58 without, 0.65 at 90 steps (more often barely adds), 39 of 40 winnable as before. */
+const BRIDGE_EVERY_SEQUENCES = 90;
+/** Everything: about as hard as without them (0.78 against 0.80), the planner winning less often. */
+const EVERY_IN_EVERYTHING = 90;
 
 /**
  * The campaign: difficulty rises gradually and each stage introduces a single mechanism,
@@ -103,9 +97,8 @@ export const stages: Stage[] = [
   {
     id: 'reverse',
     params: { ...shape, colors: 4, coloredRatio: 0.5 },
-    rules: { ...free, maxLaps: 4, reversible: true },
+    rules: { ...free, maxLaps: 4, reverseEvery: REVERSE_EVERY },
     minReserved: 2,
-    needs: 'lever',
   },
   {
     id: 'tighter',
@@ -129,7 +122,7 @@ export const stages: Stage[] = [
     id: 'noRoom',
     // A single empty container is harsh: more laps and fewer reserved containers than the stages before.
     params: { ...shape, emptyContainers: 1, hiddenRatio: 0.3 },
-    rules: { ...free, maxLaps: 6, reversible: true },
+    rules: { ...free, maxLaps: 6 },
     minReserved: 1,
   },
   {
@@ -140,10 +133,9 @@ export const stages: Stage[] = [
   },
   {
     id: 'bridge',
-    params: { ...shape, bridge: true, beltSize: 12 },
-    rules: { ...free, maxLaps: 4 },
+    params: { ...shape, beltSize: 12 },
+    rules: { ...free, maxLaps: 4, bridgeEvery: BRIDGE_EVERY },
     minReserved: 0,
-    needs: 'bridge',
   },
   {
     id: 'surprise',
@@ -153,8 +145,8 @@ export const stages: Stage[] = [
   },
   {
     id: 'sequences',
-    params: { ...shape, sequences: 2, bridge: true },
-    rules: { ...free, maxLaps: 4 },
+    params: { ...shape, sequences: 2 },
+    rules: { ...free, maxLaps: 4, bridgeEvery: BRIDGE_EVERY_SEQUENCES },
     minReserved: 0,
   },
   {
@@ -165,8 +157,8 @@ export const stages: Stage[] = [
   },
   {
     id: 'everything',
-    params: { ...shape, colors: 6, keyLocks: 2, sequences: 2, beltSize: 14, bridge: true },
-    rules: { ...free, maxLaps: 6, fillOrder: true, reversible: true },
+    params: { ...shape, colors: 6, keyLocks: 2, sequences: 2, beltSize: 14 },
+    rules: { ...free, maxLaps: 6, fillOrder: true, reverseEvery: EVERY_IN_EVERYTHING, bridgeEvery: EVERY_IN_EVERYTHING },
     minReserved: 2,
   },
 ];

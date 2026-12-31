@@ -1,6 +1,16 @@
-import { canPick, canReverse, canSwitchBridge, createGame, pick, reverse, switchBridge, tick } from './game';
+import { canPick, createGame, pick, tick } from './game';
 import { createRng, type Rng } from './rng';
-import { isComplete, isLocked, isLost, isOnTrack, hasHiddenBlocks, loopFrom, travelLimit, wouldTake } from './rules';
+import {
+  ANNOUNCE_STEPS,
+  hasHiddenBlocks,
+  isComplete,
+  isLocked,
+  isLost,
+  isOnTrack,
+  loopFrom,
+  travelLimit,
+  wouldTake,
+} from './rules';
 import type { Color, Container, GameState, Level } from './types';
 
 /**
@@ -22,41 +32,6 @@ export interface Playout {
 interface Move {
   container: number;
   count: number;
-}
-
-/** One of the machine's controls: the lever that reverses the belt, the bridge that cuts it in two. */
-type Control = 'reverse' | 'bridge';
-
-/** What a player does before letting the belt run: controls first, then a pick, or controls alone. */
-interface Turn {
-  controls: Control[];
-  move: Move | null;
-}
-
-/** Controls are free, but a player only touches one when it brings something. */
-const CONTROL_COST = 0.5;
-
-/** The ways the machine can be set before a pick: as it is, then with one control used, then both. */
-function settings(state: GameState): Control[][] {
-  const lever: Control[][] = canReverse(state) ? [['reverse']] : [];
-  const bridge: Control[][] = canSwitchBridge(state) ? [['bridge']] : [];
-  return [[], ...lever, ...bridge, ...(lever.length > 0 && bridge.length > 0 ? [['reverse', 'bridge'] as Control[]] : [])];
-}
-
-const use = (state: GameState, control: Control): boolean =>
-  control === 'reverse' ? reverse(state) : switchBridge(state);
-
-/** Looks at the game as it would be with these controls used, without using them. */
-function imagine<T>(state: GameState, controls: Control[], look: () => T): T {
-  const { direction, split } = state;
-  for (const control of controls) {
-    if (control === 'reverse') state.direction = state.direction > 0 ? -1 : 1;
-    else state.split = !state.split;
-  }
-  const seen = look();
-  state.direction = direction;
-  state.split = split;
-  return seen;
 }
 
 /**
@@ -149,34 +124,40 @@ function allowedMoves(state: GameState): Move[] {
 }
 
 /**
- * Tries each pick on a copy of the game, with the machine as it is and with each control used
- * first, and returns the turn leading to the best new position. A control alone is only tried
- * when something rides the belt for it to send elsewhere.
+ * What the player can know of the game ahead: the copy a careful player imagines. It has no
+ * idea when the machine will next reverse the belt or lower the bridge until that is announced,
+ * so those moves are pushed out of sight; an announced one stays. The bridge going back up is
+ * no surprise: it always stays down for the same time.
  */
-function plan(state: GameState, rng: Rng, seen: Set<string>): Turn | null {
-  let best: Turn | null = null;
+function foresee(state: GameState): GameState {
+  const trial = structuredClone(state);
+  const unannounced = (at: number): boolean => at - state.ticks > ANNOUNCE_STEPS;
+  if (unannounced(trial.nextReverse)) trial.nextReverse = Infinity;
+  if (!trial.split && unannounced(trial.nextBridge)) trial.nextBridge = Infinity;
+  // Nor does it know when the machine will move after that.
+  trial.rules = { ...trial.rules, reverseEvery: 0, bridgeEvery: 0 };
+  return trial;
+}
+
+/** Tries each pick on a copy of the game and returns the one leading to the best new position. */
+function plan(state: GameState, rng: Rng, seen: Set<string>): Move | null {
+  let best: Move | null = null;
   let bestValue = -Infinity;
-  const picks = allowedMoves(state);
-  const riding = state.belt.some((item) => item !== null);
-  for (const controls of settings(state)) {
-    const moves: (Move | null)[] = controls.length > 0 && riding ? [...picks, null] : picks;
-    for (const move of moves) {
-      const trial = structuredClone(state);
-      act(trial, { controls, move });
-      settle(trial);
-      // The copy reveals what the pick uncovers; the planner must not learn it before the player would.
-      trial.containers.forEach((container, c) => {
-        state.containers[c]?.hidden.forEach((wasHidden, i) => {
-          if (wasHidden && i < container.hidden.length) container.hidden[i] = true;
-        });
+  for (const move of allowedMoves(state)) {
+    const trial = foresee(state);
+    pick(trial, move.container, move.count);
+    settle(trial);
+    // The copy reveals what the pick uncovers; the planner must not learn it before the player would.
+    trial.containers.forEach((container, c) => {
+      state.containers[c]?.hidden.forEach((wasHidden, i) => {
+        if (wasHidden && i < container.hidden.length) container.hidden[i] = true;
       });
-      // Going back to a position already seen is going round in circles.
-      const value =
-        appraise(trial) - (seen.has(fingerprint(trial)) ? 40 : 0) - CONTROL_COST * controls.length + rng.next();
-      if (value > bestValue) {
-        best = { controls, move };
-        bestValue = value;
-      }
+    });
+    // Going back to a position already seen is going round in circles.
+    const value = appraise(trial) - (seen.has(fingerprint(trial)) ? 40 : 0) + rng.next();
+    if (value > bestValue) {
+      best = move;
+      bestValue = value;
     }
   }
   return best;
@@ -191,55 +172,32 @@ function allHomed(state: GameState, move: Move): boolean {
   return source.blocks.slice(first).every((color, i) => !source.hidden[first + i] && destination(state, route, source, color));
 }
 
-function choose(state: GameState, skill: Skill, rng: Rng): Turn | null {
+function choose(state: GameState, skill: Skill, rng: Rng): Move | null {
   const moves = allowedMoves(state);
   if (moves.length === 0) return null;
-  const any = <T>(list: T[]): T | null => list[rng.int(list.length)] ?? null;
-  const [asItIs = [], ...otherwise] = settings(state);
-
-  if (skill === 'random') {
-    // A careless player pulls a lever now and then, for no reason.
-    if (otherwise.length > 0 && rng.next() < 0.15) return { controls: any(otherwise) ?? [], move: null };
-    return { controls: [], move: any(moves) };
-  }
+  const any = (list: Move[]): Move | null => list[rng.int(list.length)] ?? null;
+  if (skill === 'random') return any(moves);
 
   if (skill === 'sensible') {
     const homed = moves.filter((move) => allHomed(state, move));
-    if (homed.length > 0) return { controls: [], move: any(homed) };
-    // Nothing has a home as the machine is set: perhaps it has one the other way round.
-    for (const controls of otherwise) {
-      const reachable = imagine(state, controls, () => moves.filter((move) => allHomed(state, move)));
-      if (reachable.length > 0) return { controls, move: any(reachable) };
-    }
-    return { controls: [], move: any(moves.filter((move) => move.count === 1)) };
+    return any(homed.length > 0 ? homed : moves.filter((move) => move.count === 1));
   }
 
-  let best: Turn | null = null;
+  let best: Move | null = null;
   let bestValue = -Infinity;
-  for (const controls of [asItIs, ...otherwise]) {
-    for (const move of moves) {
-      const value =
-        imagine(state, controls, () => worth(state, move)) - CONTROL_COST * controls.length + rng.next() * 2;
-      if (value > bestValue) {
-        best = { controls, move };
-        bestValue = value;
-      }
+  for (const move of moves) {
+    const value = worth(state, move) + rng.next() * 2;
+    if (value > bestValue) {
+      best = move;
+      bestValue = value;
     }
   }
   return best;
 }
 
-/** Plays a turn: its controls, then its pick. False if nothing could be done. */
-function act(state: GameState, turn: Turn): boolean {
-  let done = false;
-  for (const control of turn.controls) done = use(state, control) || done;
-  if (turn.move) done = pick(state, turn.move.container, turn.move.count) || done;
-  return done;
-}
-
-/** A careful player taking one turn at a time on a game someone else runs: the game showing itself off. */
+/** A careful player taking one pick at a time on a game someone else runs: the game showing itself off. */
 export interface Demonstrator {
-  /** Plays its next turn on the game, controls included; false if it found nothing to do. */
+  /** Makes its next pick on the game; false if it found none to make. */
   play(state: GameState): boolean;
 }
 
@@ -249,8 +207,8 @@ export function createDemonstrator(seed: number): Demonstrator {
   return {
     play(state) {
       seen.add(fingerprint(state));
-      const turn = plan(state, rng, seen);
-      return turn !== null && act(state, turn);
+      const move = plan(state, rng, seen);
+      return move !== null && pick(state, move.container, move.count);
     },
   };
 }
@@ -283,11 +241,10 @@ export function playout(level: Level, skill: Skill, seed: number): Playout {
   const seen = new Set<string>();
   let idle = 0;
 
-  // Controls are not picks: the count of turns keeps a player from fiddling with them for ever.
-  for (let turns = 0; state.status === 'playing' && state.picks < patience && idle < 3 && turns < 4 * patience; turns++) {
+  while (state.status === 'playing' && state.picks < patience && idle < 3) {
     seen.add(fingerprint(state));
-    const turn = skill === 'planner' ? plan(state, rng, seen) : choose(state, skill, rng);
-    if (turn && act(state, turn)) idle = 0;
+    const move = skill === 'planner' ? plan(state, rng, seen) : choose(state, skill, rng);
+    if (move && pick(state, move.container, move.count)) idle = 0;
     else idle++;
     settle(state);
   }

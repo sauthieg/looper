@@ -18,20 +18,22 @@ export function shareLink(tuning: Tuning, seed: number, sample: number | null, p
   return `${location.origin}${location.pathname}?${params}`;
 }
 
-/** A move as a link carries it: `step.container.count` for a pick, `step.r` for the lever, `step.b` for the bridge. */
-const written = (move: Move): string =>
-  move.kind === 'pick' ? `${move.tick}.${move.container}.${move.count}` : `${move.tick}.${move.kind === 'reverse' ? 'r' : 'b'}`;
+/** A pick as a link carries it: `step.container.count`. */
+const written = (move: Move): string => `${move.tick}.${move.container}.${move.count}`;
 
+/**
+ * Reads one pick back; null for anything else. Links made while the player worked the lever
+ * (`step.r`) and the bridge (`step.b`) by hand carry such entries: the machine now moves by
+ * itself, so they are skipped.
+ */
 function read(entry: string): Move | null {
   const [at, what, count] = entry.split('.');
   const tick = Number(at);
   if (at === undefined || at === '' || !Number.isInteger(tick)) return null;
-  if (what === 'r') return { tick, kind: 'reverse' };
-  if (what === 'b') return { tick, kind: 'bridge' };
   const container = Number(what);
   const blocks = Number(count);
   if (what === undefined || count === undefined || !Number.isInteger(container) || !Number.isInteger(blocks)) return null;
-  return { tick, kind: 'pick', container, count: blocks };
+  return { tick, container, count: blocks };
 }
 
 /** Reads back the position carried by a link made with `shareLink`, if any. */

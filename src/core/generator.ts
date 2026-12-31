@@ -21,8 +21,6 @@ export interface GeneratorParams {
   keyLocks: number;
   /** Share of the blocks below the top ones that start with their color hidden; 0 for none. */
   hiddenRatio: number;
-  /** A bridge across the middle of the loop, which the player may close to cut the belt in two. */
-  bridge: boolean;
 }
 
 /** The belt needs a cell for every container, and these settings ask for more containers than that. */
@@ -99,13 +97,18 @@ export function generateLevel(seed: number, params: GeneratorParams, rules: Rule
 
   // The fill order is about the reserved containers.
   const reserved = containers.flatMap((container, i) => (container.goal && !isSequence(container.goal) ? [i] : []));
-  return { beltSize: params.beltSize, rules, order: shuffle(reserved, rng), containers, bridge: bridgeAcross(params) };
+  const order = shuffle(reserved, rng);
+  return { seed, beltSize: params.beltSize, rules, order, containers, bridge: bridgeAcross(params.beltSize, rules) };
 }
 
-/** The bridge cuts the belt into two halves; containers are spread evenly, so each half has its share. */
-function bridgeAcross(params: GeneratorParams): Bridge | null {
-  const half = Math.floor(params.beltSize / 2);
-  return params.bridge && half >= 2 ? [half - 1, params.beltSize - 1] : null;
+/**
+ * The bridge, only when the machine is to lower it: it cuts the belt into two halves, and
+ * containers are spread evenly, so each half has its share. Draws nothing from the generator,
+ * so a level without it is exactly what it was before bridges existed.
+ */
+function bridgeAcross(beltSize: number, rules: Rules): Bridge | null {
+  const half = Math.floor(beltSize / 2);
+  return rules.bridgeEvery > 0 && half >= 2 ? [half - 1, beltSize - 1] : null;
 }
 
 const isSequence = (goal: Color[]): boolean => goal.some((color) => color !== goal[0]);

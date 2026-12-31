@@ -12,8 +12,10 @@ export const NEUTRAL = '#8f93c4';
 export const TEXT = '#f1f0ff';
 export const TEXT_DIM = '#9a9bd0';
 export const WARNING = '#ff3355';
-/** The machine's own light: controls, the star of the fill order. */
+/** What the player can press, and stars: the button-like lights, the star of the fill order. */
 export const SIGNAL = '#ffd23f';
+/** The machine announcing and making its own moves: never yellow, since nothing of it can be pressed. */
+export const MACHINE = '#ff8a2a';
 /** Each key and its lock share a metal. Colors only, no letters or numbers: nothing says which to open first. */
 export const KEY_TINTS = ['#ffc83d', '#d5dbe8', '#ff9a62', '#7fe3c4'];
 export const KEY_INK = '#2a2010';

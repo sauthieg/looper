@@ -38,9 +38,9 @@ export interface Fx {
   readonly wash: { color: string; strength: number } | null;
   /** How brightly a container still shines from being completed or opened, 0 to 1. */
   shine(container: number): number;
-  /** How far the bridge is closed, 0 to 1, moving toward where the game has it. */
+  /** How far the bridge is down, 0 to 1, moving toward where the game has it. */
   readonly bridge: number;
-  /** The lever's wheel: its turn, in radians, and how fast it spins. */
+  /** The wheel showing which way the belt runs: its turn, in radians. */
   readonly wheel: number;
 
   /** Lets time pass, in seconds. `direction` is the way the belt runs, `split` whether the bridge is closed. */
@@ -52,7 +52,7 @@ export interface Fx {
   jolt(pixels: number): void;
   flash(color: string, strength: number): void;
   light(container: number): void;
-  /** Gives the lever's wheel a push. */
+  /** Gives the wheel a push, when the belt reverses. */
   whirl(): void;
   /** Runs something in a while, unless the effects are cleared first. */
   later(seconds: number, run: () => void): void;

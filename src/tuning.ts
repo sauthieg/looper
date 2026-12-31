@@ -1,11 +1,14 @@
 import type { GeneratorParams } from './core/generator';
 import type { Rules } from './core/types';
+import { WORLD_IDS, type WorldId } from './render/worlds';
 
 export interface Tuning extends GeneratorParams, Rules {
   /** Whether `hiddenRatio` applies at all. */
   hiddenBlocks: boolean;
   /** Belt speed, in cells per second. */
   ticksPerSecond: number;
+  /** Where free play is played: changes the looks, never the game. */
+  world: WorldId;
 }
 
 export const defaultTuning: Tuning = {
@@ -24,16 +27,23 @@ export const defaultTuning: Tuning = {
   hiddenRatio: 0.3,
   fillOrder: false,
   surpriseEvery: 0,
-  reversible: false,
-  bridge: false,
+  reverseEvery: 0,
+  bridgeEvery: 0,
+  world: 'studio',
 };
 
 /** A setting as the panel shows it; its label and hint are texts looked up by key. */
 interface FieldBase {
   key: keyof Tuning;
-  group: 'level' | 'machine' | 'constraints' | 'pace';
+  group: 'level' | 'machine' | 'constraints' | 'pace' | 'looks';
 }
-export type Field = FieldBase & ({ kind: 'toggle' } | { kind: 'number'; min: number; max: number; step: number });
+export type Field = FieldBase &
+  (
+    | { kind: 'toggle' }
+    | { kind: 'number'; min: number; max: number; step: number }
+    /** One of a list of names, each with its text. */
+    | { kind: 'choice'; options: readonly string[] }
+  );
 
 /** What the settings panel shows, in order. */
 export const tuningFields: Field[] = [
@@ -45,8 +55,8 @@ export const tuningFields: Field[] = [
   { key: 'variedSizes', group: 'level', kind: 'toggle' },
   { key: 'sequences', group: 'level', kind: 'number', min: 0, max: 8, step: 1 },
   { key: 'keyLocks', group: 'level', kind: 'number', min: 0, max: 3, step: 1 },
-  { key: 'reversible', group: 'machine', kind: 'toggle' },
-  { key: 'bridge', group: 'machine', kind: 'toggle' },
+  { key: 'reverseEvery', group: 'machine', kind: 'number', min: 0, max: 400, step: 5 },
+  { key: 'bridgeEvery', group: 'machine', kind: 'number', min: 0, max: 400, step: 5 },
   { key: 'maxLaps', group: 'constraints', kind: 'number', min: 0, max: 12, step: 1 },
   { key: 'beltLimit', group: 'constraints', kind: 'number', min: 0, max: 24, step: 1 },
   { key: 'hiddenBlocks', group: 'constraints', kind: 'toggle' },
@@ -54,14 +64,17 @@ export const tuningFields: Field[] = [
   { key: 'fillOrder', group: 'constraints', kind: 'toggle' },
   { key: 'surpriseEvery', group: 'constraints', kind: 'number', min: 0, max: 600, step: 10 },
   { key: 'ticksPerSecond', group: 'pace', kind: 'number', min: 1, max: 20, step: 0.5 },
+  { key: 'world', group: 'looks', kind: 'choice', options: WORLD_IDS },
 ];
 
 /** Applies overrides (saved settings, URL parameters, form values) on top of a base, ignoring anything invalid. */
 export function mergeTuning(base: Tuning, overrides: Record<string, unknown>): Tuning {
-  const merged: Record<string, number | boolean> = { ...base };
+  const merged: Record<string, number | boolean | string> = { ...base };
   for (const field of tuningFields) {
     const raw = overrides[field.key];
-    if (field.kind === 'toggle') {
+    if (field.kind === 'choice') {
+      if (typeof raw === 'string' && field.options.includes(raw)) merged[field.key] = raw;
+    } else if (field.kind === 'toggle') {
       if (raw === true || raw === 'true' || raw === '1') merged[field.key] = true;
       if (raw === false || raw === 'false' || raw === '0') merged[field.key] = false;
     } else if ((typeof raw === 'number' || typeof raw === 'string') && raw !== '') {

@@ -1,12 +1,13 @@
+import { drawFrom } from './rng';
 import {
+  bridgeDownSteps,
   cellAfter,
   cellBefore,
-  circulating,
   evaluateStatus,
   roomAt,
   isComplete,
   isLocked,
-  isSettled,
+  isSolved,
   takes,
   travelLimit,
 } from './rules';
@@ -29,10 +30,16 @@ export function createGame(level: Level): GameState {
     order: level.order,
     ticks: 0,
     nextSurprise: level.rules.surpriseEvery,
+    nextReverse: Infinity,
+    nextBridge: Infinity,
+    // Kept apart from the generator's own draws, which started from the same seed.
+    chance: (level.seed ^ 0x5bd1e995) >>> 0,
     picks: 0,
     nextId: 1,
     status: 'playing',
   };
+  state.nextReverse = interval(state, level.rules.reverseEvery);
+  state.nextBridge = level.bridge ? interval(state, level.rules.bridgeEvery) : Infinity;
   state.status = evaluateStatus(state);
   return state;
 }
@@ -85,40 +92,6 @@ function release(state: GameState, container: Container, count: number): void {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The machine's controls
-// ---------------------------------------------------------------------------------------------
-
-export const canReverse = (state: GameState): boolean => state.status === 'playing' && state.rules.reversible;
-
-/**
- * Makes the belt run the other way; false if the level has no such lever. Like the bridge, it
- * is not a pick and costs nothing: the blocks already riding pay for it in laps.
- */
-export function reverse(state: GameState): boolean {
-  if (!canReverse(state)) return false;
-  state.direction = state.direction > 0 ? -1 : 1;
-  state.status = evaluateStatus(state);
-  return true;
-}
-
-/**
- * The bridge may always be opened. It may only be closed once every picked block is on the belt:
- * a group still entering was let out for the room of the whole belt, not of half of it.
- */
-export const canSwitchBridge = (state: GameState): boolean =>
-  state.status === 'playing' &&
-  state.bridge !== null &&
-  (state.split || state.containers.every((container) => container.leaving.length === 0));
-
-/** Closes the bridge, cutting the belt into two loops, or opens it again. */
-export function switchBridge(state: GameState): boolean {
-  if (!canSwitchBridge(state)) return false;
-  state.split = !state.split;
-  state.status = evaluateStatus(state);
-  return true;
-}
-
-// ---------------------------------------------------------------------------------------------
 // One step of the simulation
 // ---------------------------------------------------------------------------------------------
 
@@ -128,7 +101,9 @@ export function switchBridge(state: GameState): boolean {
  * 2. a block that has used up its laps loses the game;
  * 3. the belt moves by one cell;
  * 4. each container with items leaving lets one onto its cell;
- * 5. a surprise dump happens if one is due.
+ * 5. a surprise dump happens if one is due;
+ * 6. the belt reverses by itself if that is due;
+ * 7. the bridge comes down or goes back up by itself if that is due.
  *
  * Returns what happened, for whoever shows or sounds the game; the game itself does not need it.
  */
@@ -144,6 +119,8 @@ export function tick(state: GameState): GameEvent[] {
   advanceBelt(state);
   letLeavingItemsIn(state);
   events.push(...surpriseDump(state));
+  events.push(...reverseByItself(state));
+  events.push(...moveBridgeByItself(state));
   state.status = evaluateStatus(state);
   return events;
 }
@@ -238,11 +215,57 @@ function surpriseDump(state: GameState): GameEvent[] {
   state.nextSurprise = state.ticks + every;
 
   // Never snatch a win away at the last moment.
-  if (circulating(state).length === 0 && state.containers.every(isSettled)) return [];
+  if (isSolved(state)) return [];
 
   const filled = state.containers.filter((c) => isComplete(c) && c.blocks.length <= roomAt(state, c.cell));
   const victim = filled[state.ticks % Math.max(filled.length, 1)];
   if (!victim) return [];
   release(state, victim, victim.blocks.length);
   return [{ kind: 'dumped', container: state.containers.indexOf(victim) }];
+}
+
+// ---------------------------------------------------------------------------------------------
+// The machine's own moves
+// ---------------------------------------------------------------------------------------------
+
+/** How far apart the machine's moves fall: each interval between 0.7 and 1.3 times what the rule asks. */
+const JITTER = 0.3;
+
+/**
+ * Steps until the machine's next move of a kind that comes about every `every` steps; Infinity
+ * for never. Draws from the game's own seeded generator, so the same game always moves alike.
+ */
+function interval(state: GameState, every: number): number {
+  if (every <= 0) return Infinity;
+  const drawn = drawFrom(state.chance);
+  state.chance = drawn.state;
+  return Math.max(1, Math.round(every * (1 - JITTER + 2 * JITTER * drawn.value)));
+}
+
+/** The machine only moves while the game is on, and never once the board is won: it would only be noise. */
+const machineMayMove = (state: GameState): boolean => state.status === 'playing' && !isSolved(state);
+
+function reverseByItself(state: GameState): GameEvent[] {
+  if (state.ticks < state.nextReverse || !machineMayMove(state)) return [];
+  state.direction = state.direction > 0 ? -1 : 1;
+  state.nextReverse = state.ticks + interval(state, state.rules.reverseEvery);
+  return [{ kind: 'reversed' }];
+}
+
+/**
+ * Lowers the bridge when it is due, and raises it again after a fixed while. It only comes down
+ * once every picked block is on the belt: a group still entering was let out for the room of the
+ * whole belt, not of the half it would now be stuck in, and could wait there for ever.
+ */
+function moveBridgeByItself(state: GameState): GameEvent[] {
+  if (!state.bridge || state.ticks < state.nextBridge || !machineMayMove(state)) return [];
+  if (state.split) {
+    state.split = false;
+    state.nextBridge = state.ticks + interval(state, state.rules.bridgeEvery);
+    return [{ kind: 'bridgeUp' }];
+  }
+  if (state.containers.some((container) => container.leaving.length > 0)) return [];
+  state.split = true;
+  state.nextBridge = state.ticks + bridgeDownSteps(state);
+  return [{ kind: 'bridgeDown' }];
 }

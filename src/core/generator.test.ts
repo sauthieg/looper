@@ -13,7 +13,6 @@ const params: GeneratorParams = {
   sequences: 0,
   keyLocks: 0,
   hiddenRatio: 0,
-  bridge: false,
 };
 
 const seeds = Array.from({ length: 40 }, (_, i) => i + 1);
@@ -144,10 +143,15 @@ describe('generateLevel', () => {
     expect(() => make(1, { beltSize: 6 })).toThrow();
   });
 
-  it('builds a bridge across the middle of the belt only when asked for one', () => {
+  it('builds a bridge across the middle of the belt only when the machine is to lower it', () => {
+    const bridged = generateLevel(1, params, { ...noRules, bridgeEvery: 50 });
     expect(make(1).bridge).toBeNull();
-    expect(make(1, { bridge: true }).bridge).toEqual([5, 11]);
+    expect(bridged.bridge).toEqual([5, 11]);
     // The rest of the level is the same with or without it.
-    expect({ ...make(1, { bridge: true }), bridge: null }).toEqual(make(1));
+    expect({ ...bridged, bridge: null, rules: noRules }).toEqual(make(1));
+  });
+
+  it('records its seed, which also times the machine', () => {
+    expect(make(7).seed).toBe(7);
   });
 });

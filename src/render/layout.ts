@@ -39,7 +39,7 @@ export interface Layout {
   /** Size of a block inside a container. */
   slotSize: number;
   loop: Loop;
-  /** The room inside the loop, where the machine's controls are. */
+  /** The room inside the loop, where the machine shows what it is about to do. */
   interior: Loop;
   bridge: BridgeLayout | null;
   /** Center of a belt cell; fractional cells give points in between. */
@@ -115,8 +115,8 @@ export function computeLayout(viewport: Viewport, level: Level, top: number): La
   const fill = 0.86;
   const basePerimeter = 2 * (innerW + innerH) - CORNER_LOSS * CORNER_RATIO * inner;
   const perimeterPerBlock = depth * (8 - 2 * CORNER_LOSS * CORNER_RATIO);
-  // A level with controls keeps more room inside the loop, where they are.
-  const narrowest = level.rules.reversible || level.bridge ? 3.3 : 2.6;
+  // A level where the machine moves keeps more room inside the loop, to show it coming.
+  const narrowest = level.rules.reverseEvery > 0 || level.bridge ? 3.3 : 2.6;
   const blockSize = Math.min(
     (fill * basePerimeter) / (level.beltSize + fill * perimeterPerBlock),
     inner / (2 * depth + (narrowest > 3 ? narrowest : 2)),
@@ -226,38 +226,4 @@ export function hitContainerBlock(layout: Layout, containers: Container[], point
     }
   }
   return best;
-}
-
-/** One of the machine's controls: the lever that reverses the belt, the bridge that cuts it in two. */
-export type Control = 'lever' | 'bridge';
-
-/** Distance from a point to the segment between two others. */
-function distanceToSegment(point: Point, from: Point, to: Point): number {
-  const dx = to.x - from.x;
-  const dy = to.y - from.y;
-  const along = ((point.x - from.x) * dx + (point.y - from.y) * dy) / Math.max(dx * dx + dy * dy, 1e-6);
-  const t = Math.min(Math.max(along, 0), 1);
-  return Math.hypot(point.x - (from.x + t * dx), point.y - (from.y + t * dy));
-}
-
-/**
- * The control under a point, whether or not the level has it: the bridge along its lanes, the
- * lever anywhere else inside the loop.
- */
-export function hitControl(layout: Layout, point: Point): Control | null {
-  const { bridge, interior, blockSize } = layout;
-  if (bridge) {
-    // The bridge is its two lanes and nothing beyond: what is left beside them is the lever's.
-    const reach = Math.max(bridge.half, MIN_TOUCH_TARGET / 2);
-    if (distanceToSegment(point, bridge.junctions[0], bridge.junctions[1]) <= reach) return 'bridge';
-  }
-  // A thin loop leaves little room inside, and a bridge takes most of it: the lever's target
-  // then grows over the inner half of the belt, to stay a fingertip wide.
-  const grow = Math.max(0, (MIN_TOUCH_TARGET - Math.min(interior.w, interior.h)) / 2, bridge ? blockSize * 0.6 : 0);
-  const inside =
-    point.x >= interior.x - grow &&
-    point.x <= interior.x + interior.w + grow &&
-    point.y >= interior.y - grow &&
-    point.y <= interior.y + interior.h + grow;
-  return inside ? 'lever' : null;
 }

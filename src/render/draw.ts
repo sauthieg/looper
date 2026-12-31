@@ -1,4 +1,5 @@
 import {
+  ANNOUNCE_STEPS,
   completionBarred,
   hasHiddenBlocks,
   isComplete,
@@ -7,25 +8,29 @@ import {
   nextInOrder,
   reservedColor,
   travelLimit,
+  upcomingBridge,
+  upcomingReverse,
+  type Upcoming,
 } from '../core/rules';
 import type { BeltItem, Container, GameEvent, GameState } from '../core/types';
 import { t } from '../i18n';
+import { drawBackdrop, type Backdrop } from './backdrops';
 import type { Viewport } from './canvas';
 import type { Fx } from './fx';
-import type { BlockHit, Control, Layout, Point } from './layout';
+import type { BlockHit, Layout, Point } from './layout';
 import {
   alpha,
   BED,
   block,
   cargo,
   colorOf,
-  DUSK,
   FONT,
   glow,
   key,
   KEY_INK,
   keyTint,
   label,
+  MACHINE,
   mark,
   mix,
   NEUTRAL,
@@ -54,9 +59,6 @@ export interface Scene {
   alpha: number;
   hover: BlockHit | null;
   hoverLegal: boolean;
-  /** The machine control under the pointer, if the level has it, and the one just refused. */
-  control: Control | null;
-  refusedControl: Control | null;
   fx: Fx;
   /** Height of the bar above the board, under which the fill order is shown. */
   top: number;
@@ -70,6 +72,16 @@ export interface Scene {
   spectrum: Uint8Array | null;
   /** The color of the stage being played: the lights of the room and of the deck. */
   accent: string;
+  /** The place the level is played in. */
+  backdrop: Backdrop;
+  /** Played in the dark: only the belt and what can be picked are lit. */
+  dark: boolean;
+  /** How tense the game is, 0 (calm) to 1 (about to lose), eased so that it never jumps. */
+  tension: number;
+  /** Seconds since the frame before. */
+  elapsed: number;
+  /** The player asked for reduced motion: the room is drawn, but does not move. */
+  still: boolean;
   /** The reading heads of the music: the cell each one watches, and how brightly it was just struck, 0 to 1. */
   heads: { cell: number; lit: number }[];
 }
@@ -94,7 +106,7 @@ export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
   ctx.translate(scene.fx.shake.x, scene.fx.shake.y);
   drawDeck(ctx, scene);
   drawBelt(ctx, scene);
-  drawLever(ctx, scene);
+  drawWheels(ctx, scene);
   const next = nextInOrder(scene.state);
   const arriving = scene.lastEvents.filter((event): event is Sorted => event.kind === 'sorted');
   scene.state.containers.forEach((container, index) => {
@@ -106,6 +118,7 @@ export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
   drawSparks(ctx, scene.fx);
   ctx.restore();
 
+  if (scene.dark) drawDarkness(ctx, viewport, scene, next);
   const { wash } = scene.fx;
   if (wash) {
     ctx.fillStyle = alpha(wash.color, Math.min(wash.strength, 1));
@@ -118,91 +131,81 @@ export function draw(ctx: Ctx, viewport: Viewport, scene: Scene): void {
 // The room
 // ---------------------------------------------------------------------------------------------
 
-let room: { size: string; canvas: HTMLCanvasElement } | null = null;
-
-/** The night behind everything: painted once per window size, then only stamped. */
-function roomFor(viewport: Viewport): HTMLCanvasElement {
-  const ratio = Math.min(window.devicePixelRatio || 1, 2);
-  const size = `${viewport.width}x${viewport.height}@${ratio}`;
-  if (room?.size === size) return room.canvas;
-
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(viewport.width * ratio));
-  canvas.height = Math.max(1, Math.round(viewport.height * ratio));
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.scale(ratio, ratio);
-    const { width, height } = viewport;
-    const sky = ctx.createLinearGradient(0, 0, width * 0.3, height);
-    sky.addColorStop(0, NIGHT);
-    sky.addColorStop(1, DUSK);
-    ctx.fillStyle = sky;
-    ctx.fillRect(0, 0, width, height);
-
-    // A few far lights, always the same ones.
-    let seed = 7;
-    const chance = (): number => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    for (let i = 0; i < Math.round((width * height) / 9000); i++) {
-      ctx.fillStyle = `rgba(200, 205, 255, ${0.05 + chance() * 0.22})`;
-      ctx.beginPath();
-      ctx.arc(chance() * width, chance() * height, 0.5 + chance() * 1.1, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    const reach = Math.hypot(width, height) / 2;
-    const edges = ctx.createRadialGradient(width / 2, height / 2, reach * 0.45, width / 2, height / 2, reach);
-    edges.addColorStop(0, 'rgba(4, 4, 16, 0)');
-    edges.addColorStop(1, 'rgba(4, 4, 16, 0.6)');
-    ctx.fillStyle = edges;
-    ctx.fillRect(0, 0, width, height);
-  }
-  room = { size, canvas };
-  return canvas;
-}
-
-function drawRoom(ctx: Ctx, viewport: Viewport, { layout, time, beat, accent }: Scene): void {
-  const { width, height } = viewport;
-  ctx.drawImage(roomFor(viewport), 0, 0, width, height);
-
-  // Two slow lights drift behind the machine and breathe with the music.
-  const cx = layout.loop.x + layout.loop.w / 2;
-  const cy = layout.loop.y + layout.loop.h / 2;
-  const reach = Math.max(width, height);
-  glow(ctx, cx + Math.cos(time / 7300) * width * 0.22, cy + Math.sin(time / 9100) * height * 0.2, reach * 0.6, accent, 0.11 + 0.05 * beat);
-  glow(ctx, cx - Math.cos(time / 8700) * width * 0.3, cy - Math.sin(time / 6100) * height * 0.26, reach * 0.45, '#3d5bff', 0.08);
+/** The place the level is played in, behind everything: it breathes with the beat and stirs with the tension. */
+function drawRoom(ctx: Ctx, viewport: Viewport, scene: Scene): void {
+  const { loop } = scene.layout;
+  drawBackdrop(ctx, scene.backdrop, {
+    width: viewport.width,
+    height: viewport.height,
+    time: scene.time,
+    elapsed: scene.elapsed,
+    beat: scene.beat,
+    tension: scene.tension,
+    accent: scene.accent,
+    center: { x: loop.x + loop.w / 2, y: loop.y + loop.h / 2 },
+    still: scene.still,
+  });
 }
 
 // ---------------------------------------------------------------------------------------------
-// The deck inside the loop: the music's meter and the lever
+// The deck inside the loop: the music's meter, and what the machine is about to do
 // ---------------------------------------------------------------------------------------------
 
 function drawDeck(ctx: Ctx, scene: Scene): void {
-  const { layout, state } = scene;
-  const { interior } = layout;
-  const lever = state.rules.reversible;
-  const lit = lever && scene.control === 'lever';
-  const refused = scene.refusedControl === 'lever';
-
+  const { interior } = scene.layout;
   ctx.beginPath();
   ctx.roundRect(interior.x, interior.y, interior.w, interior.h, interior.r);
   ctx.fillStyle = 'rgba(13, 14, 44, 0.74)';
   ctx.fill();
-  ctx.strokeStyle = refused ? WARNING : lit ? SIGNAL : lever ? alpha(SIGNAL, 0.32) : 'rgba(255, 255, 255, 0.07)';
-  ctx.lineWidth = lit || refused ? 2 : 1.5;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.07)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
   drawMeter(ctx, scene);
 }
 
 /**
- * The lever: a wheel in the middle of the deck. With a bridge, which takes the middle, a wheel
- * on each side of it instead, as large as the room left there, the belt's inner rail included.
+ * How far an announced move of the machine has come, 0 when just announced to 1 when it
+ * happens, moving smoothly between steps; null while it is not announced.
  */
-function drawLever(ctx: Ctx, scene: Scene): void {
+function countdown(upcoming: Upcoming | null, progress: number): number | null {
+  if (!upcoming?.announced) return null;
+  return Math.min(Math.max(1 - (upcoming.steps - progress) / ANNOUNCE_STEPS, 0), 1);
+}
+
+/**
+ * A ring filling up round a display as the machine's move comes closer, flashing over its last
+ * few steps. Drawn in the machine's color: it is a warning, not something to press.
+ */
+function drawCountdown(ctx: Ctx, at: Point, radius: number, upcoming: Upcoming | null, { alpha: progress, time }: Scene): void {
+  const filled = countdown(upcoming, progress);
+  if (filled === null || !upcoming) return;
+  const width = Math.max(2, radius * 0.2);
+  const last = upcoming.steps <= 3;
+  const flash = last ? 0.5 + 0.5 * Math.sin(time / 70) : 0;
+  glow(ctx, at.x, at.y, radius * 2.2, MACHINE, 0.12 + 0.25 * filled + 0.3 * flash);
+  ctx.lineWidth = width;
+  ctx.strokeStyle = alpha(MACHINE, 0.22);
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, radius, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = last ? mix(MACHINE, '#ffffff', 0.5 * flash) : MACHINE;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(at.x, at.y, radius, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * filled);
+  ctx.stroke();
+  ctx.lineCap = 'butt';
+}
+
+/**
+ * The wheel showing which way the belt runs, in levels where it reverses by itself: in the
+ * middle of the deck, or, with a bridge taking the middle, one on each side of it, as large as
+ * the room left there, the belt's inner rail included. Its ring counts down to the next reversal.
+ */
+function drawWheels(ctx: Ctx, scene: Scene): void {
   const { layout, state, fx } = scene;
-  if (!state.rules.reversible) return;
+  if (state.rules.reverseEvery <= 0) return;
   const { interior, blockSize, bridge } = layout;
-  const lit = scene.control === 'lever';
   const wide = interior.w >= interior.h;
   const long = wide ? interior.w : interior.h;
   const short = wide ? interior.h : interior.w;
@@ -221,13 +224,15 @@ function drawLever(ctx: Ctx, scene: Scene): void {
     radius = Math.max(Math.min(radius, ...rooms.map(([from = 0, to = 0]) => (to - from) * 0.36)), blockSize * 0.16);
     places = rooms.map(([from = 0, to = 0]) => at((from + to) / 2));
   }
+  const upcoming = upcomingReverse(state);
+  const near = countdown(upcoming, scene.alpha) ?? 0;
   for (const place of places) {
     ctx.beginPath();
     ctx.arc(place.x, place.y, radius * 1.4, 0, Math.PI * 2);
     ctx.fillStyle = 'rgba(8, 9, 30, 0.82)';
     ctx.fill();
-    if (lit) glow(ctx, place.x, place.y, radius * 3, SIGNAL, 0.3);
-    drawWheel(ctx, place, radius, fx.wheel, state.direction, lit ? '#fff3c4' : SIGNAL);
+    drawCountdown(ctx, place, radius * 1.4, upcoming, scene);
+    drawWheel(ctx, place, radius, fx.wheel, state.direction, mix(TEXT_DIM, MACHINE, near));
   }
 }
 
@@ -413,63 +418,39 @@ function drawTreads(ctx: Ctx, { layout, state, fx, travel }: Scene): void {
   ctx.lineJoin = 'miter';
 }
 
-/** On the bridge: treads on its lanes once closed, a bar across the belt it cuts, and its outline to tap. */
+/** On the bridge: its display in the middle, treads on its lanes once down, and a bar across the belt it cuts. */
 function drawBridgeMarks(ctx: Ctx, scene: Scene): void {
-  const { layout, state, fx, travel, time } = scene;
+  const { layout, state, fx, travel } = scene;
   const { bridge, blockSize } = layout;
   if (!bridge) return;
   const closed = fx.bridge;
-  const hovered = scene.control === 'bridge';
-  const refused = scene.refusedControl === 'bridge';
 
-  // The outline of the whole bridge, once the pointer is on it or a tap on it was refused.
-  const pulse = 0.5 + 0.5 * Math.sin(time / 420);
-  if (hovered || refused) {
-    ctx.strokeStyle = refused ? WARNING : SIGNAL;
-    ctx.lineWidth = 2.5;
-    ctx.beginPath();
-    for (const { ends } of bridge.lanes) {
-      const [from, to] = ends;
-      const length = Math.hypot(to.x - from.x, to.y - from.y) || 1;
-      const sx = ((to.y - from.y) / length) * blockSize * 0.56;
-      const sy = (-(to.x - from.x) / length) * blockSize * 0.56;
-      const inset = (blockSize * 0.65) / length;
-      for (const side of [-1, 1]) {
-        const a = between(from, to, inset);
-        const b = between(from, to, 1 - inset);
-        ctx.moveTo(a.x + sx * side, a.y + sy * side);
-        ctx.lineTo(b.x + sx * side, b.y + sy * side);
-      }
-    }
-    ctx.stroke();
-  }
-
-  // Its button, in the middle: the machine's light, like everything that can be pressed.
+  // Its display, in the middle: two loops while it is down, one while it is up, and the
+  // countdown to its next move around them.
   const { center } = bridge;
-  const button = blockSize * 0.24;
-  glow(ctx, center.x, center.y, button * (3.2 + 0.8 * pulse), refused ? WARNING : SIGNAL, 0.35 + 0.2 * pulse);
+  const disc = blockSize * 0.3;
   ctx.beginPath();
-  ctx.arc(center.x, center.y, button, 0, Math.PI * 2);
-  ctx.fillStyle = refused ? WARNING : hovered ? '#fff3c4' : SIGNAL;
+  ctx.arc(center.x, center.y, disc, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(8, 9, 30, 0.9)';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(10, 11, 30, 0.75)';
-  ctx.lineWidth = Math.max(1.5, button * 0.22);
-  ctx.lineCap = 'round';
-  // Two loops while the bridge is down, one while it is up.
+  const upcoming = upcomingBridge(state);
+  drawCountdown(ctx, center, disc, upcoming, scene);
+  const icon = blockSize * 0.24;
+  ctx.strokeStyle = mix(TEXT_DIM, MACHINE, countdown(upcoming, scene.alpha) ?? 0);
+  ctx.lineWidth = Math.max(1.5, icon * 0.2);
   const [first, second] = bridge.junctions;
   const length = Math.hypot(second.x - first.x, second.y - first.y) || 1;
-  const ux = (-(second.y - first.y) / length) * button;
-  const uy = ((second.x - first.x) / length) * button;
+  const ux = (-(second.y - first.y) / length) * icon;
+  const uy = ((second.x - first.x) / length) * icon;
   ctx.beginPath();
   if (closed > 0.5) {
-    ctx.arc(center.x - ux * 0.4, center.y - uy * 0.4, button * 0.26, 0, Math.PI * 2);
-    ctx.moveTo(center.x + ux * 0.4 + button * 0.26, center.y + uy * 0.4);
-    ctx.arc(center.x + ux * 0.4, center.y + uy * 0.4, button * 0.26, 0, Math.PI * 2);
+    ctx.arc(center.x - ux * 0.4, center.y - uy * 0.4, icon * 0.26, 0, Math.PI * 2);
+    ctx.moveTo(center.x + ux * 0.4 + icon * 0.26, center.y + uy * 0.4);
+    ctx.arc(center.x + ux * 0.4, center.y + uy * 0.4, icon * 0.26, 0, Math.PI * 2);
   } else {
-    ctx.arc(center.x, center.y, button * 0.46, 0, Math.PI * 2);
+    ctx.arc(center.x, center.y, icon * 0.46, 0, Math.PI * 2);
   }
   ctx.stroke();
-  ctx.lineCap = 'butt';
 
   if (closed > 0.05) {
     // Treads on the lanes, the way each one runs.
@@ -493,7 +474,7 @@ function drawBridgeMarks(ctx: Ctx, scene: Scene): void {
     ctx.lineJoin = 'miter';
 
     // A bar across the belt where the bridge cuts it.
-    ctx.strokeStyle = alpha(SIGNAL, closed);
+    ctx.strokeStyle = alpha(MACHINE, closed);
     ctx.lineWidth = Math.max(3, blockSize * 0.1);
     ctx.lineCap = 'round';
     ctx.beginPath();
@@ -503,7 +484,7 @@ function drawBridgeMarks(ctx: Ctx, scene: Scene): void {
     }
     ctx.stroke();
     ctx.lineCap = 'butt';
-    for (const junction of bridge.junctions) glow(ctx, junction.x, junction.y, blockSize * 1.1, SIGNAL, 0.35 * closed);
+    for (const junction of bridge.junctions) glow(ctx, junction.x, junction.y, blockSize * 1.1, MACHINE, 0.35 * closed);
   }
 }
 
@@ -830,6 +811,107 @@ function drawSparks(ctx: Ctx, fx: Fx): void {
     ctx.restore();
   }
   ctx.globalAlpha = 1;
+}
+
+// ---------------------------------------------------------------------------------------------
+// In the dark
+// ---------------------------------------------------------------------------------------------
+
+/** How dark the dark is, away from any light: what is unlit still shows, dimly. */
+const DARKNESS = 0.66;
+/** The dark is drawn at this share of the screen's resolution: it is all soft edges anyway. */
+const DARK_RESOLUTION = 0.5;
+
+let darkLayer: HTMLCanvasElement | null = null;
+let lightSprite: HTMLCanvasElement | null = null;
+
+/** A pool of light, as a soft disc: clear in the middle, fading out at the edge. */
+function lightPool(): HTMLCanvasElement {
+  if (lightSprite) return lightSprite;
+  lightSprite = document.createElement('canvas');
+  lightSprite.width = 128;
+  lightSprite.height = 128;
+  const paint = lightSprite.getContext('2d');
+  if (paint) {
+    const fade = paint.createRadialGradient(64, 64, 0, 64, 64, 64);
+    fade.addColorStop(0, 'rgba(0, 0, 0, 1)');
+    fade.addColorStop(0.5, 'rgba(0, 0, 0, 0.85)');
+    fade.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    paint.fillStyle = fade;
+    paint.fillRect(0, 0, 128, 128);
+  }
+  return lightSprite;
+}
+
+/**
+ * A world played in the dark: night falls over the board, and light only stays around what
+ * matters now: the blocks riding the belt, the top block of every container (what can be
+ * picked), the container to fill next, what the machine is announcing, and the pointer. The rest
+ * still shows dimly, so nothing a player needs is ever hidden, only quieter.
+ */
+function drawDarkness(ctx: Ctx, viewport: Viewport, scene: Scene, next: Container | null): void {
+  const { state, layout, hover, fx } = scene;
+  const width = Math.max(1, Math.round(viewport.width * DARK_RESOLUTION));
+  const height = Math.max(1, Math.round(viewport.height * DARK_RESOLUTION));
+  darkLayer ??= document.createElement('canvas');
+  if (darkLayer.width !== width || darkLayer.height !== height) {
+    darkLayer.width = width;
+    darkLayer.height = height;
+  }
+  const dark = darkLayer.getContext('2d');
+  if (!dark) return;
+  dark.setTransform(DARK_RESOLUTION, 0, 0, DARK_RESOLUTION, 0, 0);
+  dark.globalCompositeOperation = 'source-over';
+  dark.globalAlpha = 1;
+  dark.clearRect(0, 0, viewport.width, viewport.height);
+  dark.fillStyle = `rgba(1, 2, 10, ${DARKNESS + 0.12 * scene.tension})`;
+  dark.fillRect(0, 0, viewport.width, viewport.height);
+
+  const pool = lightPool();
+  dark.globalCompositeOperation = 'destination-out';
+  const light = (at: Point, radius: number, strength = 1): void => {
+    dark.globalAlpha = Math.min(1, strength);
+    dark.drawImage(pool, at.x - radius, at.y - radius, radius * 2, radius * 2);
+  };
+  const { blockSize, slotSize } = layout;
+
+  // The belt itself glows faintly all round, so its course is never lost.
+  for (let cell = 0; cell < state.belt.length; cell++) light(layout.beltPoint(cell), blockSize * 1.1, 0.35);
+  // What rides it, brightly.
+  state.belt.forEach((item, cell) => item && light(beltItemPoint(scene, item, cell), blockSize * 1.7));
+  state.containers.forEach((container, index) => {
+    const lit = container === next || fx.shine(index) > 0.05;
+    // The whole container dimly, the next to fill and a freshly completed one fully.
+    for (let place = 0; place < container.capacity; place++) {
+      light(layout.containerBlock(container, place), slotSize * 1.2, lit ? 0.9 : 0.3);
+    }
+    // Its top block: what a tap would pick.
+    if (container.blocks.length > 0) light(layout.containerBlock(container, container.blocks.length - 1), slotSize * 1.9);
+    if (hover && hover.container === index) {
+      for (let place = hover.index; place < container.blocks.length; place++) {
+        light(layout.containerBlock(container, place), slotSize * 1.6);
+      }
+    }
+  });
+  for (const event of scene.lastEvents) {
+    if (event.kind !== 'sorted') continue;
+    const container = state.containers[event.container];
+    if (!container) continue;
+    light(layout.containerBlock(container, event.cargo.kind === 'block' ? event.place : container.capacity - 1), slotSize * 2);
+  }
+  // The machine's displays: dimly at rest, fully as soon as it announces something.
+  const { interior, bridge } = layout;
+  if (state.rules.reverseEvery > 0) {
+    const middle: Point = { x: interior.x + interior.w / 2, y: interior.y + interior.h / 2 };
+    light(middle, Math.min(interior.w, interior.h) * 0.6, upcomingReverse(state)?.announced ? 1 : 0.5);
+  }
+  if (bridge) light(bridge.center, blockSize * 1.6, upcomingBridge(state)?.announced || fx.bridge > 0.05 ? 1 : 0.5);
+
+  ctx.save();
+  ctx.globalAlpha = 1;
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.drawImage(darkLayer, 0, 0, viewport.width, viewport.height);
+  ctx.restore();
 }
 
 // ---------------------------------------------------------------------------------------------
