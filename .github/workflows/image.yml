@@ -1,0 +1,32 @@
+# Every push to main and every pull request builds the image, tests included, without publishing it.
+# Pushing a version tag (`npm version minor && git push --follow-tags`) publishes that version.
+name: Image
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build
+        if: github.ref_type != 'tag'
+        run: npm run image
+      - uses: docker/login-action@v4
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish
+        if: github.ref_type == 'tag'
+        run: npm run image -- --push

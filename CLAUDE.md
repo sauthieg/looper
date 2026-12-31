@@ -167,6 +167,8 @@ Requires Node >= 22.12.
 - `npm run typecheck`: `tsc --noEmit`
 - `npm run build`: typecheck, then static build to `dist/`
 - `npm run campaign`: choose the campaign levels again and rewrite `src/core/campaign.levels.ts` (over a minute)
+- `npm run image`: build the Docker image, tests included (`-- --push` publishes it: see Deploy)
+- `npm version patch|minor|major`: make a version (checks types and tests, sets it in `package.json`, commits and tags `v1.2.3`)
 
 ## Testing
 
@@ -175,6 +177,11 @@ Requires Node >= 22.12.
 
 ## Deploy
 
-Static files only, no backend. Target: GitHub Pages, so the build works from a sub-path (Vite `base: './'`). **Not published**: there is no remote yet.
+Static files only, no backend. Deployed as a Docker image, `ghcr.io/sauthieg/looper`, one tag per version. The build also works from a sub-path (Vite `base: './'`). **Not published yet**: there is no remote.
 
-Ready for it: `public/` holds the app icon, a web manifest and a service worker (`sw.js`), so the built game can be added to a home screen and played offline. The service worker is only registered in production builds; it serves from its cache and refreshes in the background, so a new version shows on the visit after it is fetched.
+- `Dockerfile`: a Node stage runs the tests and `npm run build`, so no image exists without passing tests; an unprivileged nginx serves the result on port **8080** (`docker/nginx.conf`: hashed assets are cached for good, everything else is checked at each visit, or players would stay on an old version).
+- `scripts/image.mjs` (`npm run image`) decides the tags. On a clean checkout of a version's tag: that version, and `latest` unless it is a pre-release. Anywhere else: `dev`, which `--push` refuses to publish. Deploy a version by its number, not `latest`.
+- `.github/workflows/image.yml` builds the image on every push to `main` and every pull request, and publishes it (amd64 and arm64) when a version tag is pushed.
+- To release: `npm version minor`, then `git push --follow-tags`.
+
+Also ready: `public/` holds the app icon, a web manifest and a service worker (`sw.js`), so the built game can be added to a home screen and played offline. The service worker is only registered in production builds; it serves from its cache and refreshes in the background, so a new version shows on the visit after it is fetched.
