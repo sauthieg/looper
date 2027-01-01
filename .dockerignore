@@ -3,8 +3,10 @@
 .claude
 .DS_Store
 *.local
+.env
 *.md
 Dockerfile
+deploy
 dist
 node_modules
 scripts

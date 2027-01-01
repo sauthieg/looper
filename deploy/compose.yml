@@ -1,0 +1,30 @@
+# looper: a puzzle game for the browser, static files served by nginx.
+# Copy to ~/dockge/stacks/looper/compose.yml, with a .env next to it (see .env.example).
+#   docker compose pull && docker compose up -d
+# No secret, no database, no data on the server: progress stays in the player's browser.
+
+services:
+  looper:
+    image: ghcr.io/sauthieg/looper:0.1.0         # pinned tag, set by `npm version`, never `latest`
+    restart: unless-stopped
+    cap_drop: [ALL]                              # no capabilities needed (port > 1024)
+    security_opt: ["no-new-privileges:true"]
+    read_only: true                              # nothing is written, except by nginx in /tmp
+    tmpfs: [/tmp]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    networks: [proxy]
+    labels:
+      - traefik.enable=true
+      - traefik.docker.network=proxy
+      - "traefik.http.routers.looper.rule=Host(`${LOOPER_HOST:?set it in .env}`)"
+      - traefik.http.routers.looper.entrypoints=websecure
+      - traefik.http.routers.looper.tls.certresolver=le
+      - traefik.http.services.looper.loadbalancer.server.port=8080
+      # Kept out of search engines (a header, not a robots.txt):
+      - "traefik.http.middlewares.looper-noindex.headers.customresponseheaders.X-Robots-Tag=noindex, nofollow"
+      - traefik.http.routers.looper.middlewares=looper-noindex
+
+networks:
+  proxy: { external: true }

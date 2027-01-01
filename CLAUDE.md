@@ -183,5 +183,6 @@ Static files only, no backend. Deployed as a Docker image, `ghcr.io/sauthieg/loo
 - `scripts/image.mjs` (`npm run image`) decides the tags. On a clean checkout of a version's tag: that version, and `latest` unless it is a pre-release. Anywhere else: `dev`, which `--push` refuses to publish. Deploy a version by its number, not `latest`.
 - `.github/workflows/image.yml` builds the image on every push to `main` and every pull request, and publishes it (amd64 and arm64) when a version tag is pushed.
 - To release: `npm version minor`, then `git push --follow-tags`.
+- `deploy/compose.yml` is the stack for the server (Dockge, behind Traefik on the external network `proxy`), to copy there with a `.env` made from `deploy/.env.example`. It names an exact version, which `npm version` updates (`scripts/pin-version.mjs`). The repository is public: the domain, and anything else particular to the server, goes in `.env`, never in this file.
 
 Also ready: `public/` holds the app icon, a web manifest and a service worker (`sw.js`), so the built game can be added to a home screen and played offline. The service worker is only registered in production builds; it serves from its cache and refreshes in the background, so a new version shows on the visit after it is fetched.

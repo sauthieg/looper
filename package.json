@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "campaign": "CAMPAIGN_WRITE=1 vitest run src/core/campaign.test.ts",
     "image": "node scripts/image.mjs",
-    "preversion": "npm run typecheck && npm test"
+    "preversion": "npm run typecheck && npm test",
+    "version": "node scripts/pin-version.mjs && git add deploy/compose.yml"
   },
   "devDependencies": {
     "typescript": "^7.1.2",
